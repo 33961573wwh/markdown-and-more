@@ -1,5 +1,14 @@
 # UPD
 
+## 2026.12.27
+
+期末复习~
+
+- 增加洛谷 tag 扩展
+- 增加时间轴扩展
+- 增加后室 wiki 风格面板扩展（不完善）
+- 增加矢量绘图扩展
+
 ## 2026.11.22
 
 - 增加物理扩展
@@ -20,6 +29,10 @@
 
 # 扩展
 
+- `ext-backrooms-f.mext`：F 版后室 wiki 风格主题扩展（完全不对，可用作其他用途）
+- `ext-backrooms.mext`：W 版（不完善，能用）
+- `ext-timeline.mext`：时间轴（LSC）
+- `ext-vector.mext`：矢量绘图
 - `ext-phy-base.mext`：基础物理图元
 - `ext-phy-circult.mext`：物理电路
 - `ext-phy-field.mext`：物理电磁场
