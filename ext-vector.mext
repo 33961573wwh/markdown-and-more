@@ -1,0 +1,1181 @@
+/* =========================================================
+ * 矢量画图扩展  (ext-vector.mext)
+ * ---------------------------------------------------------
+ * 两种语法，一套纯内联 SVG，零依赖：
+ *
+ * ① 自由矢量画图  ```draw
+ *   canvas 640 420          # 画布尺寸（左上原点，y 向下）
+ *   grid on                 # 辅助网格
+ *   point A 80 60           # 命名点
+ *   point B 300 160
+ *   rect 40 30 160 90 fill  # 矩形（x y w h）
+ *   circle A 40             # 圆（圆心用命名点）
+ *   arrow A B               # 箭头
+ *   bezier A (400,20) (500,300) B
+ *   text 320 200 "说明文字" size=16 anchor=middle
+ *
+ * ② 父子连线式层级树  ```tree
+ *   tree TD                 # 方向 TD/LR/BU/RL
+ *     root[根节点] -> a[子节点A]
+ *     root -> b((圆形))
+ *     a -> c{判断}
+ *   a -->|标签| b            # 带标签的边
+ *   A - B                   # 无箭头连线
+ *
+ * 也认 ```vector / ```svg、```hierarchy；:::draw / :::tree 容器。
+ *
+ * 支持：
+ *   draw  矩形/圆/椭圆/线/箭头/双向箭头/折线/多边形/贝塞尔/
+ *         原始 path/文字/命名点/网格/背景/安全表达式/classDef 着色
+ *   tree  显式父子边、四种方向、五种节点形状、子图无关的分层树布局、
+ *         边的箭头与标签、classDef 着色、森林（多根）自动排列
+ *   通用  逐行错误提示、明暗主题自适应、导出 HTML 保留图形
+ * 与「代码高亮」「流程图」「思维导图」「几何作图」等扩展互不冲突。
+ * ========================================================= */
+api.register({
+  name: '矢量画图',
+  version: '1.0.0',
+  author: '墨笺',
+  description: '自由矢量画图（```draw）与父子连线式层级树（```tree），零依赖渲染成 SVG',
+  icon: '✏️',
+
+  init: function (ctx) {
+
+    /* ---------------- 样式（id 以 -ext-style 结尾，导出时会被收集） ---------------- */
+    var STYLE_ID = 'vec-ext-style';
+    var CSS = [
+      '.vx-figure{margin:1.25em 0;border:1px solid var(--line,#e6e2da);border-radius:10px;background:var(--panel,#fff);overflow:hidden;',
+      '  --vx-ink:#3f3a34;--vx-c1:#c2410c;--vx-c2:#0e7490;--vx-c3:#7c3aed;--vx-c4:#15803d;',
+      '  --vx-c5:#b45309;--vx-c6:#be185d;--vx-c7:#1d4ed8;--vx-c8:#4d7c0f}',
+      'html[data-theme="dark"] .vx-figure,html[data-theme="graphite"] .vx-figure{',
+      '  --vx-ink:#e8e3da;--vx-c1:#ff8a4c;--vx-c2:#38bdf8;--vx-c3:#a78bfa;--vx-c4:#4ade80;',
+      '  --vx-c5:#fbbf24;--vx-c6:#f472b6;--vx-c7:#60a5fa;--vx-c8:#a3e635}',
+      '.vx-figure svg{display:block;width:100%;height:auto;margin:0 auto}',
+      '.vx-bg{fill:var(--panel,#fff)}',
+      '.vx-grid{fill:none;stroke:var(--line,#e6e2da);stroke-width:1}',
+      '.vx-grid-minor{fill:none;stroke:var(--line,#e6e2da);stroke-width:.6;opacity:.5}',
+      '.vx-shape{fill:none;stroke:var(--vx-ink,#3f3a34);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}',
+      '.vx-line{fill:none;stroke:var(--vx-ink,#3f3a34);stroke-width:1.8;stroke-linecap:round}',
+      '.vx-head{fill:var(--vx-ink,#3f3a34);stroke:none}',
+      '.vx-text{fill:var(--vx-ink,#3f3a34);font:14px var(--font-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif)}',
+      '.vx-cap{padding:.5em .9em;border-top:1px solid var(--line,#e6e2da);text-align:center;color:var(--muted,#8d8880);font-size:.86em}',
+      '.vx-cap p{margin:0}',
+      '.vx-node{fill:var(--panel-2,#faf9f6);stroke:var(--vx-ink,#3f3a34);stroke-width:1.5}',
+      '.vx-node-t{fill:var(--vx-ink,#3f3a34);font:600 12.5px var(--font-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif)}',
+      '.vx-edge{fill:none;stroke:var(--vx-ink,#3f3a34);stroke-width:1.6;stroke-linecap:round}',
+      '.vx-elabel{fill:var(--text-soft,#4a453f);font:11px var(--font-ui,-apple-system,"PingFang SC",sans-serif)}',
+      '.vx-elabel-bg{fill:var(--panel,#fff)}',
+      '.vx-errbox{border-top:1px solid var(--err-line,#f5c6c0);background:var(--err-bg,#fdecea);color:var(--err-fg,#d94f3f);padding:.5em .9em;font-size:.82em;line-height:1.6}',
+      '.vx-errbox b{font-weight:650}',
+      '.vx-picker{display:flex;flex-direction:column;gap:.8em;max-height:62vh;overflow:auto;padding-right:4px}',
+      '.vx-picker .vx-sec{font-size:12px;color:var(--muted);letter-spacing:.05em;border-bottom:1px solid var(--line);padding-bottom:.35em}',
+      '.vx-picker .vx-grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.4rem}',
+      '.vx-picker .vx-grid2 button{justify-content:flex-start;text-align:left}',
+      '.vx-help{margin:0;white-space:pre-wrap;font:11.5px/1.7 var(--font-mono,Consolas,monospace);color:var(--text-soft);background:var(--panel-2,#faf9f6);border:1px solid var(--line);border-radius:8px;padding:.7em .85em}'
+    ].join('\n');
+
+    function ensureStyle() {
+      if (document.getElementById(STYLE_ID)) return;
+      var s = document.createElement('style');
+      s.id = STYLE_ID;
+      s.textContent = CSS;
+      document.head.appendChild(s);
+    }
+    ensureStyle();
+
+    /* ---------------- 基础工具 ---------------- */
+    var NL = String.fromCharCode(10);
+    var PH = String.fromCharCode(2);       // 字符串占位符前缀
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function n(v) {
+      var x = Number(v);
+      if (!isFinite(x)) x = 0;
+      return String(Math.round(x * 100) / 100);
+    }
+    function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+    function safeColor(s) {
+      if (s == null || s === '' || s === true) return '';
+      var v = String(s).trim();
+      if (v === 'none' || v === 'transparent') return 'none';
+      if (/^#[0-9a-fA-F]{3,8}$/.test(v)) return v;
+      if (/^rgba?\(\s*[0-9.,%\s]+\)$/.test(v)) return v;
+      if (/^var\(--[A-Za-z0-9-]+\)$/.test(v)) return v;
+      if (/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(v)) return v;
+      return '';
+    }
+    function chUnits(c) {
+      return /[\u1100-\u115f\u2e80-\ua4cf\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/.test(c) ? 2 : 1;
+    }
+    function lineUnits(s) {
+      var u = 0;
+      for (var i = 0; i < s.length; i++) u += chUnits(s.charAt(i));
+      return u;
+    }
+    function wrapText(s, maxU) {
+      s = String(s == null ? '' : s).replace(/<br\s*\/?>/gi, '\n').replace(/\\n/g, '\n');
+      var paras = s.split('\n'), lines = [];
+      for (var p = 0; p < paras.length && lines.length < 5; p++) {
+        var str = paras[p].trim(), cur = '', u = 0;
+        for (var i = 0; i < str.length; i++) {
+          var c = str.charAt(i), cu = chUnits(c);
+          if (u + cu > maxU && cur) { lines.push(cur); cur = ''; u = 0; }
+          cur += c; u += cu;
+        }
+        lines.push(cur || ' ');
+      }
+      return lines.length ? lines.slice(0, 5) : [' '];
+    }
+    function cleanLabel(s) {
+      s = String(s == null ? '' : s).trim();
+      for (var k = 0; k < 2; k++) {
+        if (s.length >= 2 && ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') ||
+            (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'"))) s = s.slice(1, -1).trim();
+      }
+      return s.replace(/\\(["'\\])/g, '$1').replace(/\s+/g, ' ');
+    }
+    function colorVar(i) { return 'var(--vx-c' + (i % 8 + 1) + ')'; }
+    function stripComment(s) {
+      var q = null, out = '';
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (q) { out += c; if (c === q) q = null; continue; }
+        if (c === '"' || c === "'") { q = c; out += c; continue; }
+        var prev = i > 0 ? s.charAt(i - 1) : ' ';
+        if ((c === '#' || (c === '/' && s.charAt(i + 1) === '/')) && /\s/.test(prev)) break;
+        out += c;
+      }
+      return out;
+    }
+    /* 词法：抽出引号字符串并压缩括号内空格，再按空白切词 */
+    function lex(line, strs) {
+      var s = stripComment(String(line == null ? '' : line));
+      var out = [], cur = '', i = 0;
+      function flush() { if (cur) { out.push(cur); cur = ''; } }
+      while (i < s.length) {
+        var c = s.charAt(i);
+        if (c === '"' || c === "'") {
+          var q = c, v = ''; i++;
+          while (i < s.length && s.charAt(i) !== q) {
+            if (s.charAt(i) === '\\' && i + 1 < s.length) { v += s.charAt(i + 1); i += 2; }
+            else { v += s.charAt(i); i++; }
+          }
+          i++;
+          strs.push(v);
+          cur += PH + (strs.length - 1);
+          continue;
+        }
+        if (/\s/.test(c)) { flush(); i++; continue; }
+        cur += c; i++;
+      }
+      flush();
+      var joined = compactParens(out.join(' ')).trim();
+      if (!joined) return [];
+      return joined.split(/\s+/).map(function (t) { return expandStr(t, strs); });
+    }
+    function expandStr(s, strs) {
+      var out = '', i = 0;
+      while (i < s.length) {
+        if (s.charAt(i) === PH) {
+          var j = i + 1, k = '';
+          while (j < s.length && s.charAt(j) >= '0' && s.charAt(j) <= '9') { k += s.charAt(j); j++; }
+          if (k !== '') { out += (strs[+k] == null ? '' : strs[+k]); i = j; continue; }
+        }
+        out += s.charAt(i); i++;
+      }
+      return out;
+    }
+    function compactParens(s) {
+      var d = 0, out = '';
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (c === '(') d++;
+        if (d > 0 && c === ' ') continue;
+        if (c === ')') d--;
+        out += c;
+      }
+      return out;
+    }
+    function splitArgs(s) {
+      var d = 0, out = [], cur = '';
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (c === '(') d++;
+        if (c === ')') d--;
+        if (c === ',' && d === 0) { out.push(cur); cur = ''; continue; }
+        cur += c;
+      }
+      if (cur || out.length) out.push(cur);
+      return out;
+    }
+
+    /* ---------------- 安全的数值表达式求值（递归下降，无 eval） ---------------- */
+    var CONST = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI };
+    var FUNC = {
+      sqrt: function (a) { return Math.sqrt(a[0]); },
+      abs: function (a) { return Math.abs(a[0]); },
+      sin: function (a) { return Math.sin(a[0]); },
+      cos: function (a) { return Math.cos(a[0]); },
+      tan: function (a) { return Math.tan(a[0]); },
+      sind: function (a) { return Math.sin(a[0] * Math.PI / 180); },
+      cosd: function (a) { return Math.cos(a[0] * Math.PI / 180); },
+      tand: function (a) { return Math.tan(a[0] * Math.PI / 180); },
+      round: function (a) { return Math.round(a[0]); },
+      floor: function (a) { return Math.floor(a[0]); },
+      ceil: function (a) { return Math.ceil(a[0]); },
+      min: function (a) { return Math.min.apply(Math, a); },
+      max: function (a) { return Math.max.apply(Math, a); },
+      pow: function (a) { return Math.pow(a[0], a[1]); },
+      hypot: function (a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i] * a[i]; return Math.sqrt(s); }
+    };
+    function evalExpr(src) {
+      var s = String(src == null ? '' : src).replace(/\s+/g, ''), i = 0;
+      function peek() { return s.charAt(i); }
+      function readNum() {
+        var j = i, dot = false, ex = false;
+        while (j < s.length) {
+          var c = s.charAt(j);
+          if (c >= '0' && c <= '9') { j++; continue; }
+          if (c === '.' && !dot && !ex) { dot = true; j++; continue; }
+          if ((c === 'e' || c === 'E') && !ex) {
+            ex = true; j++;
+            if (s.charAt(j) === '+' || s.charAt(j) === '-') j++;
+            continue;
+          }
+          break;
+        }
+        if (j === i) return null;
+        var v = parseFloat(s.slice(i, j)); i = j; return v;
+      }
+      function isLetter(c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_'; }
+      function readIdent() {
+        var j = i;
+        while (j < s.length && (isLetter(s.charAt(j)) || (s.charAt(j) >= '0' && s.charAt(j) <= '9'))) j++;
+        if (j === i) return '';
+        var v = s.slice(i, j); i = j; return v;
+      }
+      function primary() {
+        if (peek() === '(') { i++; var v = expr(); if (peek() !== ')') throw new Error('缺少右括号'); i++; return v; }
+        var num = readNum(); if (num !== null) return num;
+        var id = readIdent(); if (!id) throw new Error('无法解析的数值：' + s.slice(i, i + 8));
+        if (peek() === '(') {
+          i++; var args = [], cur = '', d = 0;
+          while (i < s.length) {
+            var c = s.charAt(i);
+            if (c === '(') d++;
+            if (c === ')') { if (d === 0) { i++; break; } d--; }
+            if (c === ',' && d === 0) { args.push(cur); cur = ''; i++; continue; }
+            cur += c; i++;
+          }
+          if (cur || args.length) args.push(cur);
+          var key = id.toLowerCase(), f = FUNC[key];
+          if (!f) throw new Error('未知函数 ' + id);
+          return f(args.map(function (a) { return evalExpr(a); }));
+        }
+        if (Object.prototype.hasOwnProperty.call(CONST, id.toLowerCase())) return CONST[id.toLowerCase()];
+        throw new Error('未知常量或函数 ' + id);
+      }
+      function power() { var v = primary(); if (peek() === '^') { i++; return Math.pow(v, unary()); } return v; }
+      function unary() { if (peek() === '-') { i++; return -unary(); } if (peek() === '+') { i++; return unary(); } return power(); }
+      function term() {
+        var v = unary();
+        while (peek() === '*' || peek() === '/') { var op = s.charAt(i++), r = unary(); v = op === '*' ? v * r : v / r; }
+        return v;
+      }
+      function expr() {
+        var v = term();
+        while (peek() === '+' || peek() === '-') { var op = s.charAt(i++), r = term(); v = op === '+' ? v + r : v - r; }
+        return v;
+      }
+      var out = expr();
+      if (i < s.length) throw new Error('表达式多余内容：' + s.slice(i));
+      if (!isFinite(out)) throw new Error('表达式结果不是有限数');
+      return out;
+    }
+    function numQ(v, dflt) {
+      if (v == null || v === '' || v === true) return dflt;
+      try { var x = evalExpr(v); return isFinite(x) ? x : dflt; } catch (e) { return dflt; }
+    }
+    function needNum(v, what) {
+      if (v == null || v === '' || v === true) throw new Error('缺少' + what);
+      return evalExpr(v);
+    }
+
+    /* ---------------- 通用：选项解析 & SVG 属性 ---------------- */
+    var FLAGS = { fill: 1, dash: 1, bold: 1, italic: 1, arrow: 1, both: 1, noarrow: 1, hide: 1, plain: 1 };
+    function splitCmd(toks) {
+      var cmd = String(toks[0]).toLowerCase(), main = [], o = {};
+      for (var k = 1; k < toks.length; k++) {
+        var t = toks[k];
+        /* 支持 20:::hot 这类「数值:::类名」连写：先切出类名 */
+        var ci = t.indexOf(':::');
+        if (ci > 0) {
+          var tail = t.slice(ci), cmx = /^:::([A-Za-z0-9_-]+)/.exec(tail);
+          if (cmx) { o.cls = cmx[1]; t = t.slice(0, ci); }
+        }
+        var cm = /^:::([A-Za-z0-9_-]+)/.exec(t);
+        if (cm) { o.cls = cm[1]; continue; }
+        var eq = t.indexOf('=');
+        if (eq > 0) o[t.slice(0, eq).toLowerCase()] = t.slice(eq + 1);
+        else if (Object.prototype.hasOwnProperty.call(FLAGS, t.toLowerCase())) o[t.toLowerCase()] = true;
+        else if (t !== '') main.push(t);
+      }
+      return { cmd: cmd, main: main, o: o };
+    }
+    function strokeStyle(o, baseColor) {
+      var a = [];
+      var c = safeColor(o.color || o.c || o.stroke);
+      if (c && c !== 'none') a.push('stroke:' + c);
+      else if (baseColor) a.push('stroke:' + baseColor);
+      if (o.w || o.width) a.push('stroke-width:' + n(Math.max(0.1, numQ(o.w || o.width, 1.8))));
+      if (o.op || o.opacity) a.push('opacity:' + clamp(numQ(o.op || o.opacity, 1), 0, 1));
+      if (o.dash) a.push('stroke-dasharray:' + (o.dash === true ? '6 4' : esc(String(o.dash))));
+      return a.length ? ' style="' + a.join(';') + '"' : '';
+    }
+    function fillAttr(o) {
+      if (o.nofill) return ' fill="none"';
+      var c = safeColor(o.fill);
+      if (!c) return '';
+      var a = ['fill:' + c];
+      if (o.op || o.opacity) a.push('opacity:' + clamp(numQ(o.op || o.opacity, 1), 0, 1));
+      return ' style="' + a.join(';') + '"';
+    }
+    function safePath(d) {
+      var s = String(d == null ? '' : d), out = '';
+      var cmds = 'MmLlHhVvCcSsQqTtAaZz';
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (cmds.indexOf(c) >= 0 || /[0-9\s,.\-+]/.test(c)) out += c;
+      }
+      return out;
+    }
+
+    /* =========================================================
+     * 一、自由矢量画图  ```draw
+     * ========================================================= */
+    function parseDraw(lines, headInfo) {
+      var st = {
+        W: 640, H: 420, bg: '', grid: false, gridPlain: false,
+        view: null, title: '', caption: '', errs: [],
+        points: {}, prims: [], classDefs: {}, curClass: ''
+      };
+      var hd = String(headInfo || '').trim();
+      var sz = /\b(\d{2,4})[x×*](\d{2,4})\b/.exec(hd);
+      if (sz) { st.W = clamp(+sz[1], 80, 2000); st.H = clamp(+sz[2], 80, 2000); }
+
+      for (var li = 0; li < lines.length; li++) {
+        var strs = [], toks;
+        try { toks = lex(lines[li], strs); }
+        catch (e) { st.errs.push({ line: li + 1, msg: e.message }); continue; }
+        if (!toks.length) continue;
+        var c = splitCmd(toks);
+        try { drawCmd(st, c, li + 1); }
+        catch (e) { st.errs.push({ line: li + 1, msg: e.message }); }
+      }
+      /* classDef 着色 */
+      st.prims.forEach(function (p) {
+        if (p.cls && st.classDefs[p.cls]) {
+          for (var k in st.classDefs[p.cls]) {
+            if (Object.prototype.hasOwnProperty.call(st.classDefs[p.cls], k)) p.o[k] = st.classDefs[p.cls][k];
+          }
+        }
+      });
+      return st;
+    }
+
+    function getPt(st, tok) {
+      if (Object.prototype.hasOwnProperty.call(st.points, tok)) return st.points[tok];
+      if (tok && tok.charAt(0) === '(' && tok.charAt(tok.length - 1) === ')') {
+        var a = splitArgs(tok.slice(1, -1));
+        if (a.length !== 2) throw new Error('坐标需要 (x, y)');
+        return { x: needNum(a[0], 'x'), y: needNum(a[1], 'y') };
+      }
+      throw new Error('未定义的点：' + tok);
+    }
+    /* 从 main 读取一个点，推进索引：支持 点名 / (x,y) / 两个数 */
+    function readPt(st, main, idx, o) {
+      var t = main[idx];
+      if (t == null) throw new Error('缺少坐标');
+      if (Object.prototype.hasOwnProperty.call(st.points, t)) { o.i = idx + 1; return st.points[t]; }
+      if (t.charAt(0) === '(') { o.i = idx + 1; return getPt(st, t); }
+      var t2 = main[idx + 1];
+      if (t2 == null) throw new Error('坐标需要两个数：x y');
+      o.i = idx + 2;
+      return { x: needNum(t, 'x'), y: needNum(t2, 'y') };
+    }
+    function readPoly(st, main, o) {
+      var pts = [], i = 0, guard = 0;
+      while (i < main.length && guard++ < 60) {
+        var p = readPt(st, main, i, o);
+        pts.push(p); i = o.i;
+      }
+      if (pts.length < 2) throw new Error('至少需要两个点');
+      return pts;
+    }
+
+    function drawCmd(st, c, ln) {
+      var m = c.main, o = c.o, cmd = c.cmd, cur = { i: 0 };
+      switch (cmd) {
+        case 'canvas': case 'size': {
+          if (m.length >= 2) { st.W = clamp(needNum(m[0], '宽'), 80, 2000); st.H = clamp(needNum(m[1], '高'), 80, 2000); }
+          else if (m[0]) {
+            var p = m[0].split(/[x×*]/);
+            st.W = clamp(numQ(p[0], 640), 80, 2000); st.H = clamp(numQ(p[1], 420), 80, 2000);
+          }
+          break;
+        }
+        case 'view': {
+          if (m.length < 4) throw new Error('view 需要 xmin ymin xmax ymax');
+          st.view = [needNum(m[0]), needNum(m[1]), needNum(m[2]), needNum(m[3])];
+          if (st.view[2] <= st.view[0] || st.view[3] <= st.view[1]) throw new Error('view 范围无效');
+          break;
+        }
+        case 'bg': case 'background': st.bg = safeColor(m[0]) || ''; break;
+        case 'grid': st.grid = (m[0] || 'on').toLowerCase() !== 'off' && m[0] !== '0' && m[0] !== 'false'; st.gridPlain = !!o.plain; break;
+        case 'point': case 'pt': {
+          if (m.length < 3) throw new Error('point 写法：point 名称 x y');
+          var nm = m[0], x = needNum(m[1], 'x'), y = needNum(m[2], 'y');
+          st.points[nm] = { x: x, y: y, name: nm };
+          break;
+        }
+        case 'classdef': {
+          var cd = /^classDef\s+([A-Za-z0-9_-]+)\s+(.+)$/i.exec(linesRaw[ln - 1] || '');
+          if (cd) st.classDefs[cd[1]] = parseProps(cd[2]);
+          break;
+        }
+        case 'title': st.title = m.join(' '); break;
+        case 'caption': st.caption = m.join(' '); break;
+        case 'rect': case 'roundrect': {
+          if (m.length < 4) throw new Error('rect 需要 x y w h');
+          var a = { i: 0 }, p = readPt(st, m, 0, a);
+          var w = needNum(m[a.i], '宽'), h = needNum(m[a.i + 1], '高');
+          if (!(w > 0) || !(h > 0)) throw new Error('宽高必须为正数');
+          st.prims.push({ type: 'rect', x: p.x, y: p.y, w: w, h: h, r: numQ(o.r || o.rx, 0), o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'circle': case 'circ': {
+          if (!m.length) throw new Error('circle 需要圆心');
+          var b = { i: 0 }, cp = readPt(st, m, 0, b);
+          var r = needNum(m[b.i], '半径');
+          if (!(r > 0)) throw new Error('半径必须为正数');
+          st.prims.push({ type: 'circle', x: cp.x, y: cp.y, r: r, o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'ellipse': {
+          if (!m.length) throw new Error('ellipse 需要圆心');
+          var d = { i: 0 }, ep = readPt(st, m, 0, d);
+          var rx = needNum(m[d.i], 'rx'), ry = needNum(m[d.i + 1], 'ry');
+          st.prims.push({ type: 'ellipse', x: ep.x, y: ep.y, rx: rx, ry: ry, o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'line': case 'arrow': case 'dblarrow': case 'segment': {
+          var e = { i: 0 }, p1 = readPt(st, m, 0, e), p2 = readPt(st, m, e.i, e);
+          var kind = cmd === 'arrow' ? 'end' : (cmd === 'dblarrow' ? 'both' : (o.noarrow ? 'none' : (o.arrow ? 'end' : 'none')));
+          st.prims.push({ type: 'line', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, arrow: kind, o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'polyline': case 'polygon': {
+          var pts = readPoly(st, m, { i: 0 });
+          st.prims.push({ type: cmd === 'polygon' ? 'polygon' : 'polyline', pts: pts, o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'bezier': case 'curve': {
+          var f = { i: 0 };
+          var p0 = readPt(st, m, 0, f), c1 = readPt(st, m, f.i, f), c2 = readPt(st, m, f.i, f), p3 = readPt(st, m, f.i, f);
+          st.prims.push({ type: 'bezier', pts: [p0, c1, c2, p3], o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'path': case 'd': {
+          if (!m.length || !m[0]) throw new Error('path 需要路径数据，例如 path "M 0 0 L 100 100"');
+          st.prims.push({ type: 'path', d: safePath(m.join(' ')), o: o, cls: o.cls || '' });
+          break;
+        }
+        case 'text': case 'label': {
+          var g = { i: 0 }, tp = readPt(st, m, 0, g);
+          var body = m.slice(g.i).join(' ');
+          if (!body) throw new Error('text 缺少文字内容');
+          st.prims.push({ type: 'text', x: tp.x, y: tp.y, text: body, o: o, cls: o.cls || '' });
+          break;
+        }
+        default: throw new Error('未知命令 ' + cmd);
+      }
+    }
+    var linesRaw = [];   // 供 classDef 取原始行
+
+    function parseProps(str) {
+      var out = {}, parts = splitPropsStr(String(str || ''));
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i], idx = p.indexOf(':');
+        if (idx < 0) idx = p.indexOf('=');
+        if (idx < 0) continue;
+        var k = p.slice(0, idx).trim().toLowerCase(), v = p.slice(idx + 1).trim();
+        if (k === 'color' || k === 'fill' || k === 'stroke') { var cc = safeColor(v); if (cc) out[k === 'color' ? 'color' : (k === 'fill' ? 'fill' : 'color')] = cc; }
+        else if (k === 'w' || k === 'width' || k === 'opacity' || k === 'op' || k === 'size') out[k === 'op' ? 'op' : k] = v;
+      }
+      return out;
+    }
+    function splitPropsStr(str) {
+      var out = [], cur = '', d = 0;
+      for (var i = 0; i < str.length; i++) {
+        var c = str.charAt(i);
+        if (c === '(') d++;
+        if (c === ')') d--;
+        if (c === ',' && d === 0) { if (cur.trim()) out.push(cur); cur = ''; continue; }
+        cur += c;
+      }
+      if (cur.trim()) out.push(cur);
+      return out;
+    }
+
+    function drawView(st) {
+      if (st.view) {
+        var xmin = st.view[0], ymin = st.view[1], xmax = st.view[2], ymax = st.view[3];
+        var s = Math.min(st.W / (xmax - xmin), st.H / (ymax - ymin));
+        var cx = (xmin + xmax) / 2, cy = (ymin + ymax) / 2;
+        xmin = cx - st.W / (2 * s); ymin = cy - st.H / (2 * s);
+        return { W: st.W, H: st.H, s: s, X: function (x) { return (x - xmin) * s; }, Y: function (y) { return (ymin + st.H / s - y) * s; } };
+      }
+      return { W: st.W, H: st.H, s: 1, X: function (x) { return x; }, Y: function (y) { return y; } };
+    }
+    function gridSvg(st, v) {
+      if (!st.grid) return '';
+      var step = st.gridPlain ? 40 : 20, out = '';
+      for (var x = 0; x <= v.W; x += step) out += '<line class="vx-grid" x1="' + n(x) + '" y1="0" x2="' + n(x) + '" y2="' + v.H + '"/>';
+      for (var y = 0; y <= v.H; y += step) out += '<line class="vx-grid" x1="0" y1="' + n(y) + '" x2="' + v.W + '" y2="' + n(y) + '"/>';
+      return '<g>' + out + '</g>';
+    }
+    function arrowHead(x, y, ux, uy, cls, color) {
+      var L = 9, W = 3.8, px = -uy, py = ux;
+      var bx = x - ux * L, by = y - uy * L;
+      return '<path class="vx-head ' + cls + '" d="M ' + n(x) + ' ' + n(y) + ' L ' + n(bx + px * W) + ' ' + n(by + py * W) +
+             ' L ' + n(bx - px * W) + ' ' + n(by - py * W) + ' Z"' + (color ? ' style="fill:' + color + '"' : '') + '/>';
+    }
+    function renderDraw(lines, headInfo) {
+      linesRaw = lines.slice();
+      var st = parseDraw(lines, headInfo);
+      var v = drawView(st);
+      var L = [];
+      st.prims.forEach(function (p) {
+        var o = p.o;
+        var col = safeColor(o.color || o.c || o.stroke);
+        var ss = strokeStyle(o, '');
+        var fs = fillAttr(o);
+        var cls = o.fill && o.fill !== 'none' ? ' class="vx-shape"' : ' class="vx-shape"';
+        switch (p.type) {
+          case 'rect':
+            L.push('<rect class="vx-shape"' + fs + ss + ' x="' + n(v.X(p.x)) + '" y="' + n(v.Y(p.y)) +
+              '" width="' + n(p.w * v.s) + '" height="' + n(p.h * v.s) + '" rx="' + n(p.r * v.s) + '"/>');
+            break;
+          case 'circle':
+            L.push('<circle class="vx-shape"' + fs + ss + ' cx="' + n(v.X(p.x)) + '" cy="' + n(v.Y(p.y)) + '" r="' + n(p.r * v.s) + '"/>');
+            break;
+          case 'ellipse':
+            L.push('<ellipse class="vx-shape"' + fs + ss + ' cx="' + n(v.X(p.x)) + '" cy="' + n(v.Y(p.y)) +
+              '" rx="' + n(p.rx * v.s) + '" ry="' + n(p.ry * v.s) + '"/>');
+            break;
+          case 'line': {
+            var x1 = v.X(p.x1), y1 = v.Y(p.y1), x2 = v.X(p.x2), y2 = v.Y(p.y2);
+            L.push('<line class="vx-line"' + ss + ' x1="' + n(x1) + '" y1="' + n(y1) + '" x2="' + n(x2) + '" y2="' + n(y2) + '"/>');
+            var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy) || 1;
+            if (p.arrow === 'end' || p.arrow === 'both') L.push(arrowHead(x2, y2, dx / len, dy / len, 'vx-head', col));
+            if (p.arrow === 'both') L.push(arrowHead(x1, y1, -dx / len, -dy / len, 'vx-head', col));
+            break;
+          }
+          case 'polyline': case 'polygon': {
+            var pts = p.pts.map(function (q) { return n(v.X(q.x)) + ',' + n(v.Y(q.y)); }).join(' ');
+            L.push('<' + p.type + ' class="vx-shape"' + fs + ss + ' points="' + pts + '"/>');
+            break;
+          }
+          case 'bezier': {
+            var a = p.pts.map(function (q) { return [v.X(q.x), v.Y(q.y)]; });
+            L.push('<path class="vx-line"' + fs + ss + ' d="M ' + n(a[0][0]) + ' ' + n(a[0][1]) +
+              ' C ' + n(a[1][0]) + ' ' + n(a[1][1]) + ', ' + n(a[2][0]) + ' ' + n(a[2][1]) + ', ' + n(a[3][0]) + ' ' + n(a[3][1]) + '"/>');
+            break;
+          }
+          case 'path':
+            L.push('<path class="vx-shape"' + fs + ss + ' d="' + esc(p.d) + '"/>');
+            break;
+          case 'text': {
+            var anchor = o.anchor || 'middle';
+            var size = numQ(o.size, 14), weight = o.bold ? 700 : (o.weight || 400);
+            var style = 'font-size:' + n(size) + 'px;font-weight:' + n(weight);
+            if (o.italic) style += ';font-style:italic';
+            if (col && col !== 'none') style += ';fill:' + col;
+            L.push('<text class="vx-text" x="' + n(v.X(p.x)) + '" y="' + n(v.Y(p.y)) + '" text-anchor="' + esc(anchor) +
+              '" style="' + style + '">' + esc(p.text) + '</text>');
+            break;
+          }
+        }
+      });
+      var bg = safeColor(st.bg) || 'var(--panel,#fff)';
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + v.W + ' ' + v.H +
+        '" width="' + v.W + '" height="' + v.H + '" style="max-width:' + v.W + 'px"' +
+        ' role="img" aria-label="' + esc('矢量图：' + st.prims.length + ' 个图元') + '" preserveAspectRatio="xMidYMid meet">' +
+        '<title>' + esc(st.title || '矢量图') + '</title>' +
+        '<rect class="vx-bg" x="0" y="0" width="' + v.W + '" height="' + v.H + '" style="fill:' + esc(bg) + '"/>' +
+        gridSvg(st, v) + L.join('') + '</svg>';
+      return wrapFigure(svg, st.title, st.caption, st.errs, '矢量图');
+    }
+
+    /* =========================================================
+     * 二、父子连线式层级树  ```tree
+     * ========================================================= */
+    var TSHAPES = [
+      { o: '((', c: '))', s: 'circle' },
+      { o: '[[', c: ']]', s: 'sub' },
+      { o: '{{', c: '}}', s: 'hex' },
+      { o: '[', c: ']', s: 'rect' },
+      { o: '{', c: '}', s: 'diamond' },
+      { o: '(', c: ')', s: 'round' }
+    ];
+    function findClose(s, open, close) {
+      var depth = 1, i = open.length, q = null;
+      while (i < s.length) {
+        var c = s.charAt(i);
+        if (q) { if (c === q) q = null; i++; continue; }
+        if (c === '"' || c === "'") { q = c; i++; continue; }
+        if (s.substr(i, close.length) === close) { depth--; if (depth === 0) return i; i += close.length; continue; }
+        if (open.length === 2 && s.substr(i, open.length) === open) { depth++; i += open.length; continue; }
+        if (open.length === 1 && c === open) depth++;
+        i++;
+      }
+      return -1;
+    }
+    function parseTreeNode(src, st) {
+      var t = String(src || '').trim();
+      t = t.replace(/:::([A-Za-z0-9_-]+)/g, function (_, cls) { st._lastCls = cls; return ''; }).trim();
+      var mc = /^([A-Za-z0-9_\u0080-\uffff]+)/.exec(t);
+      if (!mc) return null;
+      var id = mc[1], rest = t.slice(id.length), label = id, shape = 'round', cls = st._lastCls || '';
+      for (var k = 0; k < TSHAPES.length; k++) {
+        var sh = TSHAPES[k];
+        if (rest.substr(0, sh.o.length) === sh.o) {
+          var end = findClose(rest, sh.o, sh.c);
+          if (end >= 0) { label = cleanLabel(rest.slice(sh.o.length, end)); shape = sh.s; break; }
+        }
+      }
+      st._lastCls = '';
+      return { id: id, label: label, shape: shape, cls: cls };
+    }
+    function parseTree(lines, headInfo) {
+      var st = {
+        nodes: {}, order: [], edges: [], errs: [], dir: 'TD',
+        title: '', caption: '', classDefs: {}, styleCmds: []
+      };
+      var hd = String(headInfo || '').trim();
+      var dm = /\b(TD|TB|BT|LR|RL)\b/i.exec(hd);
+      if (dm) st.dir = dm[1].toUpperCase() === 'TB' ? 'TD' : dm[1].toUpperCase();
+
+      function ensureNode(info) {
+        if (!info) return null;
+        var nd = st.nodes[info.id];
+        if (!nd) {
+          nd = st.nodes[info.id] = { id: info.id, label: info.label, shape: info.shape, cls: info.cls,
+            props: {}, children: [], parents: [], depth: 0, x: 0, y: 0, w: 0, h: 0, subW: 0, lines: [] };
+          st.order.push(info.id);
+        } else {
+          if (info.label !== info.id || info.shape !== 'round') { nd.label = info.label; nd.shape = info.shape; }
+          if (info.cls) nd.cls = info.cls;
+        }
+        return nd;
+      }
+
+      for (var li = 0; li < lines.length; li++) {
+        var line = String(lines[li] == null ? '' : lines[li]).replace(/\t/g, '    ');
+        var trimmed = line.trim();
+        if (!trimmed || /^%%/.test(trimmed)) continue;
+        line = line.replace(/\s+%%.*$/, '');
+        trimmed = line.trim();
+        if (/^(tree|hierarchy|graph)\b/i.test(trimmed)) {
+          var d2 = /\b(TD|TB|BT|LR|RL)\b/i.exec(trimmed);
+          if (d2) st.dir = d2[1].toUpperCase() === 'TB' ? 'TD' : d2[1].toUpperCase();
+          continue;
+        }
+        if (/^direction\b/i.test(trimmed)) {
+          var d3 = /\b(TD|TB|BT|LR|RL)\b/i.exec(trimmed);
+          if (d3) st.dir = d3[1].toUpperCase() === 'TB' ? 'TD' : d3[1].toUpperCase();
+          continue;
+        }
+        if (/^classDef\b/i.test(trimmed)) {
+          var mc = /^classDef\s+([A-Za-z0-9_-]+)\s+(.+)$/i.exec(trimmed);
+          if (mc) st.classDefs[mc[1]] = parseProps(mc[2]);
+          continue;
+        }
+        if (/^style\b/i.test(trimmed)) {
+          var ms = /^style\s+(\S+)\s+(.+)$/i.exec(trimmed);
+          if (ms) st.styleCmds.push({ id: ms[1], props: parseProps(ms[2]) });
+          continue;
+        }
+        if (/^title\b/i.test(trimmed)) { st.title = trimmed.replace(/^title\s*/i, '').trim(); continue; }
+        if (/^caption\b/i.test(trimmed)) { st.caption = trimmed.replace(/^caption\s*/i, '').trim(); continue; }
+
+        /* 切分边：优先级 --> > -> > - ，边标签用 |...| */
+        var edgeRe = /(\s*(?:-->|->|-)\s*(?:\|[^|]*\|)?\s*)/g;
+        var parts = trimmed.split(edgeRe).filter(function (x) { return x && x.trim(); });
+        if (parts.length < 2) {
+          var only = parseTreeNode(trimmed, st);
+          if (only) ensureNode(only);
+          else st.errs.push({ line: li + 1, msg: '无法识别：' + trimmed.slice(0, 30) });
+          continue;
+        }
+        var nodes = [], ops = [];
+        for (var pi = 0; pi < parts.length; pi++) {
+          if (pi % 2 === 0) {
+            var info = parseTreeNode(parts[pi], st);
+            if (!info) { st.errs.push({ line: li + 1, msg: '节点写法不正确：' + parts[pi].slice(0, 24) }); break; }
+            nodes.push(ensureNode(info));
+          } else {
+            var opStr = parts[pi].trim();
+            var lab = /\|([^|]*)\|/.exec(opStr);
+            ops.push({ arrow: opStr.indexOf('-') >= 0 && opStr.indexOf('>') >= 0, label: lab ? lab[1].trim() : '' });
+          }
+        }
+        for (var ei = 0; ei + 1 < nodes.length && ei < ops.length; ei++) {
+          if (!nodes[ei] || !nodes[ei + 1]) continue;
+          st.edges.push({ from: nodes[ei].id, to: nodes[ei + 1].id, arrow: ops[ei].arrow, label: ops[ei].label });
+          if (nodes[ei + 1].parents.indexOf(nodes[ei].id) < 0) nodes[ei + 1].parents.push(nodes[ei].id);
+          if (nodes[ei].children.indexOf(nodes[ei + 1].id) < 0) nodes[ei].children.push(nodes[ei + 1].id);
+        }
+      }
+
+      /* 应用样式 */
+      st.styleCmds.forEach(function (sc) {
+        var nd = st.nodes[sc.id]; if (nd) mergeObj(nd.props, sc.props);
+      });
+      st.order.forEach(function (id) {
+        var nd = st.nodes[id];
+        if (nd.cls && st.classDefs[nd.cls]) mergeObj(nd.props, st.classDefs[nd.cls]);
+      });
+      if (!st.order.length) return st;
+
+      /* 找根：入度 0 */
+      var roots = st.order.filter(function (id) { return !st.nodes[id].parents.length; });
+      if (!roots.length) { roots = [st.order[0]]; st.errs.push({ line: 0, msg: '检测到环，已取第一个节点为根' }); }
+
+      /* 测量 */
+      st.order.forEach(function (id) {
+        var nd = st.nodes[id];
+        nd.lines = wrapText(nd.label, 18);
+        var u = 0; nd.lines.forEach(function (l) { u = Math.max(u, lineUnits(l)); });
+        var w = u * 6.8 + 26, h = nd.lines.length * 17 + 14;
+        if (nd.shape === 'circle') { w = Math.max(w + 10, 52); h = Math.max(h, w * 0.8); }
+        if (nd.shape === 'diamond') { w += 28; h += 12; }
+        if (nd.shape === 'hex') { w += 20; }
+        nd.w = clamp(w, 42, 260); nd.h = clamp(h, 32, 130);
+      });
+
+      /* 层级（BFS，避免深递归爆栈） */
+      var seen = {}, queue = roots.map(function (id) { return { id: id, d: 0 }; });
+      roots.forEach(function (id) { seen[id] = true; });
+      var maxDepth = 0;
+      while (queue.length) {
+        var q = queue.shift();
+        var nd = st.nodes[q.id];
+        nd.depth = q.d; maxDepth = Math.max(maxDepth, q.d);
+        nd.children.forEach(function (cid) {
+          if (!seen[cid]) { seen[cid] = true; queue.push({ id: cid, d: q.d + 1 }); }
+        });
+      }
+      /* 未从根到达的孤立节点：补成根 */
+      st.order.forEach(function (id) {
+        if (!seen[id]) { seen[id] = true; st.nodes[id].depth = 0; roots.push(id); }
+      });
+
+      /* 子树宽度 & 放置（TD 坐标，之后按方向变换） */
+      var GAPX = 26, GAPROOT = 34, GAPY = 62;
+      function measureSub(id, stack) {
+        var nd = st.nodes[id];
+        if (stack[id]) return nd.w;
+        stack[id] = true;
+        var kids = nd.children.filter(function (c) { return st.nodes[c] && !stack[c]; });
+        if (!kids.length) { nd.subW = nd.w; return nd.subW; }
+        var sum = 0;
+        kids.forEach(function (c) { sum += measureSub(c, stack); });
+        sum += GAPX * (kids.length - 1);
+        nd.subW = Math.max(nd.w, sum);
+        delete stack[id];
+        return nd.subW;
+      }
+      roots.forEach(function (id) { measureSub(id, {}); });
+      var cursor = 0;
+      function place(id, left, stack) {
+        var nd = st.nodes[id];
+        stack[id] = true;
+        var kids = nd.children.filter(function (c) { return st.nodes[c] && !stack[c]; });
+        if (!kids.length) {
+          nd.x = left + nd.w / 2; cursor += nd.w + GAPX;
+        } else {
+          var cx = left, first = null, last = null;
+          kids.forEach(function (cid) {
+            var c = st.nodes[cid];
+            place(cid, cx, stack);
+            if (!first) first = c;
+            last = c;
+            cx += c.subW + GAPX;
+          });
+          nd.x = (first.x + last.x) / 2;
+        }
+        nd.y = nd.depth * GAPY;
+        delete stack[id];
+      }
+      roots.forEach(function (id) { place(id, cursor, {}); cursor += GAPROOT; });
+      st.maxDepth = maxDepth;
+      st.GAPY = GAPY;
+      return st;
+    }
+    function mergeObj(a, b) { for (var k in b) if (Object.prototype.hasOwnProperty.call(b, k)) a[k] = b[k]; }
+
+    function treeTransform(nd, dir) {
+      if (dir === 'TD') return { x: nd.x, y: nd.y, vertical: true, sign: 1 };
+      if (dir === 'BU') return { x: nd.x, y: -nd.y, vertical: true, sign: -1 };
+      if (dir === 'LR') return { x: nd.y, y: nd.x, vertical: false, sign: 1 };
+      return { x: -nd.y, y: nd.x, vertical: false, sign: -1 };  // RL
+    }
+    function drawTreeNode(nd, dir) {
+      var p = treeTransform(nd, dir);
+      var x = p.x, y = p.y, w = nd.w, h = nd.h;
+      var x1 = x - w / 2, x2 = x + w / 2, y1 = y - h / 2, y2 = y + h / 2;
+      var col = safeColor(nd.props.color) || colorVar(0);
+      var base = 'fill:' + (safeColor(nd.props.fill) || 'var(--panel-2,#faf9f6)') + ';stroke:' + col + ';stroke-width:1.5';
+      var css = ' style="' + base + '"';
+      var s = '';
+      switch (nd.shape) {
+        case 'circle': s = '<ellipse class="vx-node"' + css + ' cx="' + n(x) + '" cy="' + n(y) + '" rx="' + n(w / 2) + '" ry="' + n(h / 2) + '"/>'; break;
+        case 'diamond': s = '<path class="vx-node"' + css + ' d="M ' + n(x) + ' ' + n(y1) + ' L ' + n(x2) + ' ' + n(y) + ' L ' + n(x) + ' ' + n(y2) + ' L ' + n(x1) + ' ' + n(y) + ' Z"/>'; break;
+        case 'hex': s = '<path class="vx-node"' + css + ' d="M ' + n(x1 + 10) + ' ' + n(y1) + ' L ' + n(x2 - 10) + ' ' + n(y1) + ' L ' + n(x2) + ' ' + n(y) + ' L ' + n(x2 - 10) + ' ' + n(y2) + ' L ' + n(x1 + 10) + ' ' + n(y2) + ' L ' + n(x1) + ' ' + n(y) + ' Z"/>'; break;
+        case 'rect': s = '<rect class="vx-node"' + css + ' x="' + n(x1) + '" y="' + n(y1) + '" width="' + n(w) + '" height="' + n(h) + '" rx="3"/>'; break;
+        case 'round': default: s = '<rect class="vx-node"' + css + ' x="' + n(x1) + '" y="' + n(y1) + '" width="' + n(w) + '" height="' + n(h) + '" rx="' + n(Math.min(10, h / 2)) + '"/>'; break;
+      }
+      var lh = 17, y0 = y - (nd.lines.length - 1) * lh / 2 + 4.5;
+      var t = '<text class="vx-node-t" x="' + n(x) + '" y="' + n(y0) + '" text-anchor="middle">';
+      for (var i = 0; i < nd.lines.length; i++) t += '<tspan x="' + n(x) + '"' + (i ? ' dy="' + lh + '"' : '') + '>' + esc(nd.lines[i]) + '</tspan>';
+      return s + t + '</text>';
+    }
+    function treeEdge(a, b, dir, arrow, label) {
+      var pa = treeTransform(a, dir), pb = treeTransform(b, dir);
+      var d, mx, my, ux, uy;
+      if (pa.vertical) {
+        var sy = pa.y + pa.sign * a.h / 2, ty = pb.y - pb.sign * b.h / 2;
+        var mid = (sy + ty) / 2;
+        d = 'M ' + n(pa.x) + ' ' + n(sy) + ' C ' + n(pa.x) + ' ' + n(mid) + ', ' + n(pb.x) + ' ' + n(mid) + ', ' + n(pb.x) + ' ' + n(ty);
+        ux = 0; uy = pb.sign; mx = (pa.x + pb.x) / 2; my = mid;
+      } else {
+        var sx = pa.x + pa.sign * a.w / 2, tx = pb.x - pb.sign * b.w / 2;
+        var midx = (sx + tx) / 2;
+        d = 'M ' + n(sx) + ' ' + n(pa.y) + ' C ' + n(midx) + ' ' + n(pa.y) + ', ' + n(midx) + ' ' + n(pb.y) + ', ' + n(tx) + ' ' + n(pb.y);
+        ux = pa.sign; uy = 0; mx = midx; my = (pa.y + pb.y) / 2;
+      }
+      var out = '<path class="vx-edge" d="' + d + '"/>';
+      if (arrow) {
+        if (pa.vertical) {
+          var tipx = pb.x, tipy = pb.y - pb.sign * b.h / 2;
+          out += arrowHead(tipx, tipy, 0, pb.sign, 'vx-head', '');
+        } else {
+          out += arrowHead(pb.x - pb.sign * b.w / 2, pb.y, pa.sign, 0, 'vx-head', '');
+        }
+      }
+      if (label) {
+        var lw = lineUnits(label) * 6.4 + 10;
+        out += '<rect class="vx-elabel-bg" x="' + n(mx - lw / 2) + '" y="' + n(my - 9) + '" width="' + n(lw) + '" height="18" rx="4"/>';
+        out += '<text class="vx-elabel" x="' + n(mx) + '" y="' + n(my + 4) + '" text-anchor="middle">' + esc(label) + '</text>';
+      }
+      return out;
+    }
+    function renderTree(lines, headInfo) {
+      var st = parseTree(lines, headInfo);
+      if (!st.order.length) {
+        return '<div class="vx-figure"><div class="vx-errbox"><b>⚠ 树为空：</b>至少写一条父子边，例如 <code>root -&gt; child</code></div></div>';
+      }
+      var edges = '', nodes = '', pts = [];
+      st.edges.forEach(function (e) {
+        var a = st.nodes[e.from], b = st.nodes[e.to];
+        if (!a || !b) return;
+        edges += treeEdge(a, b, st.dir, e.arrow, e.label);
+      });
+      st.order.forEach(function (id) {
+        var nd = st.nodes[id], p = treeTransform(nd, st.dir);
+        nodes += drawTreeNode(nd, st.dir);
+        pts.push([p.x - nd.w / 2, p.y - nd.h / 2], [p.x + nd.w / 2, p.y + nd.h / 2]);
+      });
+      var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+      pts.forEach(function (p) {
+        mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]);
+        mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]);
+      });
+      var pad = 28;
+      var W = Math.ceil(mxx - mnx + pad * 2), H = Math.ceil(mxy - mny + pad * 2);
+      var dx = pad - mnx, dy = pad - mny;
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H +
+        '" width="' + W + '" height="' + H + '" style="max-width:' + W + 'px"' +
+        ' role="img" aria-label="' + esc('层级树：' + st.order.length + ' 个节点，' + st.edges.length + ' 条边') + '" preserveAspectRatio="xMidYMid meet">' +
+        '<title>' + esc(st.title || '层级树') + '</title>' +
+        '<rect class="vx-bg" x="0" y="0" width="' + W + '" height="' + H + '"/>' +
+        '<g transform="translate(' + n(dx) + ',' + n(dy) + ')">' + edges + nodes + '</g></svg>';
+      return wrapFigure(svg, st.title, st.caption, st.errs, '层级树');
+    }
+
+    function wrapFigure(svg, title, caption, errs, label) {
+      var out = '<div class="vx-figure">' + svg;
+      if (title || caption) {
+        var cap = title ? esc(title) : '';
+        if (caption) cap += (cap ? ' · ' : '') + (ctx.md.inline ? ctx.md.inline(caption) : esc(caption));
+        out += '<div class="vx-cap">' + cap + '</div>';
+      }
+      if (errs && errs.length) {
+        out += '<div class="vx-errbox"><b>⚠ 有 ' + errs.length + ' 处需要检查：</b><br>' +
+          errs.slice(0, 6).map(function (x) {
+            return (x.line ? '第 ' + x.line + ' 行：' : '') + esc(x.msg);
+          }).join('<br>') + '</div>';
+      }
+      return out + '</div>';
+    }
+
+    /* ---------------- 语法隔离：先改写成私有块 ----------------
+     * 代码高亮扩展会抢走 ``` 围栏，因此先用 preTransform 把
+     * draw / tree 围栏换成 %%%draw … %%%enddraw / %%%tree … %%%endtree。
+     */
+    var RE_DRAW_FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(draw|vector|svg)\b([^`~]*)$/i;
+    var RE_TREE_FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(tree|hierarchy)\b([^`~]*)$/i;
+    var RE_ANY_FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+    var RE_CLOSE = /^\s{0,3}(`{3,}|~{3,})\s*$/;
+    var RE_DRAW_CTR = /^\s{0,3}:::(draw|vector)\b(.*)$/i;
+    var RE_TREE_CTR = /^\s{0,3}:::(tree|hierarchy)\b(.*)$/i;
+    var RE_CLOSE_CTR = /^\s{0,3}:::\s*$/;
+
+    ctx.md.preTransform(function (text) {
+      var src = String(text == null ? '' : text).split('\n');
+      var out = [], i = 0;
+      while (i < src.length) {
+        var line = src[i], md = line.match(RE_DRAW_FENCE), mt = line.match(RE_TREE_FENCE);
+        if (md || mt) {
+          var kind = md ? 'draw' : 'tree';
+          var ch = (md || mt)[1].charAt(0), len = (md || mt)[1].length, j = i + 1;
+          while (j < src.length) {
+            var cm = src[j].match(RE_CLOSE);
+            if (cm && cm[1].charAt(0) === ch && cm[1].length >= len) break;
+            j++;
+          }
+          if (j >= src.length) { out.push(line); i++; continue; }
+          var info = ((md && md[3]) || (mt && mt[3]) || '').trim();
+          out.push('%%%' + kind + ' ' + info);
+          for (var k = i + 1; k < j; k++) out.push(src[k]);
+          out.push('%%%end' + kind);
+          i = j + 1; continue;
+        }
+        var cd = line.match(RE_DRAW_CTR), ct = line.match(RE_TREE_CTR);
+        if (cd || ct) {
+          var kind2 = cd ? 'draw' : 'tree';
+          var j2 = i + 1;
+          while (j2 < src.length && !RE_CLOSE_CTR.test(src[j2])) j2++;
+          if (j2 < src.length) {
+            out.push('%%%' + kind2 + ' ' + (((cd && cd[2]) || (ct && ct[2]) || '').trim()));
+            for (var k2 = i + 1; k2 < j2; k2++) out.push(src[k2]);
+            out.push('%%%end' + kind2);
+            i = j2 + 1; continue;
+          }
+          out.push(line); i++; continue;
+        }
+        /* 普通围栏：整段原样跳过，避免示例里的 ```draw 被转换 */
+        var mf = line.match(RE_ANY_FENCE);
+        if (mf) {
+          var ch2 = mf[1].charAt(0), n2 = mf[1].length;
+          out.push(line); i++;
+          while (i < src.length) {
+            out.push(src[i]);
+            var cc = src[i].match(RE_CLOSE);
+            if (cc && cc[1].charAt(0) === ch2 && cc[1].length >= n2) { i++; break; }
+            i++;
+          }
+          continue;
+        }
+        out.push(line); i++;
+      }
+      return out.join('\n');
+    });
+
+    ctx.md.addBlockRule({
+      test: function (lines, i) {
+        if (!/^\s{0,3}%%%draw(?:\s|$)/.test(lines[i]) && !/^\s{0,3}%%%tree(?:\s|$)/.test(lines[i])) return 0;
+        var kind = /%%%draw(?:\s|$)/.test(lines[i]) ? 'draw' : 'tree';
+        var end = kind === 'draw' ? /^\s{0,3}%%%enddraw\s*$/ : /^\s{0,3}%%%endtree\s*$/;
+        var j = i + 1;
+        while (j < lines.length && !end.test(lines[j])) j++;
+        return j < lines.length ? j - i + 1 : 0;
+      },
+      render: function (lines, i, nn) {
+        var isDraw = /%%%draw(?:\s|$)/.test(lines[i]);
+        var head = lines[i].match(/^\s{0,3}%%%(?:draw|tree)\s*(.*)$/);
+        var body = [];
+        for (var k = i + 1; k < i + nn - 1; k++) body.push(lines[k]);
+        var info = head ? head[1] : '';
+        try {
+          /* 围栏首行设置（size / 方向）由 headInfo 处理，不再作为命令行重复解析 */
+          return isDraw ? renderDraw(body, info) : renderTree(body, info);
+        } catch (e) {
+          return '<div class="vx-figure"><div class="vx-errbox"><b>⚠ 渲染失败：</b>' +
+            esc(e && e.message ? e.message : e) + '</div></div>';
+        }
+      }
+    });
+
+    /* ---------------- 工具栏：模板与语法速查 ---------------- */
+    var TPL = {
+      drawBlank: [
+        'canvas 640 420',
+        'grid on',
+        'point A 90 80',
+        'point B 340 260',
+        'rect 40 40 160 90 fill',
+        'circle A 40',
+        'arrow A B',
+        'text 320 360 "在这里写说明" size=16'
+      ].join(NL),
+      drawGeo: [
+        'canvas 600 380',
+        'point A 100 300',
+        'point B 500 300',
+        'point C 300 70',
+        'polygon A B C fill',
+        'arrow A B',
+        'arrow B C',
+        'arrow C A',
+        'text 300 350 "三角形" anchor=middle size=15'
+      ].join(NL),
+      drawFlow: [
+        'canvas 680 300',
+        'point S 70 150',
+        'point P 300 150',
+        'point E 560 150',
+        'roundrect 20 105 100 90 r=40',
+        'circle P 46 fill',
+        'roundrect 510 105 100 90 r=40',
+        'arrow S P',
+        'arrow P E',
+        'text 70 152 "开始" anchor=middle',
+        'text 300 155 "处理" anchor=middle',
+        'text 560 152 "结束" anchor=middle'
+      ].join(NL),
+      drawCurve: [
+        'canvas 640 360',
+        'point A 80 280',
+        'point B 560 80',
+        'bezier A (200,60) (440,300) B w=3',
+        'circle A 8 fill',
+        'circle B 8 fill',
+        'path "M 80 320 Q 320 200 560 320"',
+        'text 320 40 "三次贝塞尔 + 二次曲线" anchor=middle size=14'
+      ].join(NL),
+      treeBlank: [
+        'tree TD',
+        '  root[根节点] -> a[子节点A]',
+        '  root -> b[子节点B]',
+        '  a -> c[叶子]'
+      ].join(NL),
+      treeOrg: [
+        'tree TD',
+        '  ceo((总经理)) -> tech[技术部]',
+        '  ceo -> hr[人事部]',
+        '  ceo -> fin[财务部]',
+        '  tech -> fe[前端]',
+        '  tech -> be[后端]',
+        '  hr -> rec[招聘]',
+        '  caption 公司组织结构'
+      ].join(NL),
+      treeLR: [
+        'tree LR',
+        '  root((起点)) -> a{条件?}',
+        '  a -> b[方案一]',
+        '  a -> c[方案二]',
+        '  b -> d((完成))',
+        '  c -> d',
+        '  caption 从左到右的决策树'
+      ].join(NL),
+      treeLabel: [
+        'tree TD',
+        '  A[开始] --> B{合法?}',
+        '  B -->|是| C[处理]',
+        '  B -->|否| D[报错]',
+        '  C - E[结束]',
+        '  classDef hot fill:#fdf1e9,color:#c2410c',
+        '  D:::hot'
+      ].join(NL)
+    };
+    var LABELS = {
+      drawBlank: 'draw · 空白骨架', drawGeo: 'draw · 三角形', drawFlow: 'draw · 简易流程',
+      drawCurve: 'draw · 贝塞尔曲线', treeBlank: 'tree · 空白骨架', treeOrg: 'tree · 组织结构树',
+      treeLR: 'tree · 横向决策树', treeLabel: 'tree · 带标签的边'
+    };
+    var HELP = [
+      '【自由矢量画图】```draw … ```  也认 ```vector / ```svg / :::draw',
+      '画布   canvas 640 420  |  size 640x420  |  view xmin ymin xmax ymax',
+      '       grid on|off | bg #ffffff | title 图名 | caption 图注',
+      '点     point A 80 60   （之后可用 A 代替坐标，也能写 (x,y)）',
+      '图元   rect x y w h [r=圆角]  |  circle cx cy r  |  ellipse cx cy rx ry',
+      '       line x1 y1 x2 y2  |  arrow x1 y1 x2 y2  |  dblarrow ...（双向）',
+      '       polyline x y x y ...  |  polygon ...  |  bezier p0 c1 c2 p3',
+      '       path "M 0 0 L 100 100"  |  text x y "文字"',
+      '选项   fill 填充 | color=#hex 描边/字色 | w=2 线宽 | dash 虚线',
+      '       op=0.5 透明 | size=16 字号 | anchor=middle|start|end | bold',
+      '数值   支持 + - * / ^ 与 sqrt/pi/sin/cos/min/max 等安全表达式',
+      '',
+      '【层级树】```tree TD … ```  也认 ```hierarchy / :::tree',
+      '方向   tree TD|LR|BU|RL（TD 默认，自上而下）',
+      '父子   root[根节点] -> a[子节点]   （-> 带箭头，- 无线，--> 同 ->）',
+      '       A -> B|标签|  （边上写字）  |  单独写 A[节点] 定义但不连边',
+      '形状   A[矩形]  A(圆角)  A((圆))  A{菱形}  A[[子程序]]  A{{六边形}}',
+      '样式   classDef hot fill:#fdf1e9,color:#c2410c   然后 A:::hot',
+      '       style A fill:#fff,color:#c2410c  |  title / caption',
+      '注     # 或 // 注释；纯内联 SVG，明暗主题自适应，导出 HTML 保留'
+    ].join(NL);
+
+    function insertTpl(h, key) {
+      var tpl = TPL[key];
+      if (!tpl) return;
+      var lang = key.indexOf('draw') === 0 ? 'draw' : 'tree';
+      h.insertText(NL + NL + '```' + lang + NL + tpl + NL + '```' + NL + NL);
+      ctx.app.toast('已插入「' + LABELS[key] + '」');
+    }
+    function pickerHtml() {
+      var keys = Object.keys(TPL);
+      var btns = keys.map(function (k) {
+        return '<button class="btn ghost small" data-vx="' + k + '">' + LABELS[k] + '</button>';
+      }).join('');
+      return '<div class="vx-picker">' +
+        '<div class="vx-sec">插入示例（draw 自由画图 + tree 层级树）</div>' +
+        '<div class="vx-grid2">' + btns + '</div>' +
+        '<div class="vx-sec">语法速查</div><pre class="vx-help">' + esc(HELP) + '</pre>' +
+        '</div>';
+    }
+    ctx.ui.addButton({
+      id: 'vector',
+      icon: '✏️',
+      title: '矢量画图 / 层级树（模板 / 语法速查）',
+      onClick: function (h) {
+        var body = ctx.app.panel(pickerHtml(), '矢量画图 / 层级树');
+        body.onclick = function (ev) {
+          if (!ev.target || !ev.target.closest) return;
+          var b = ev.target.closest('[data-vx]');
+          if (!b) return;
+          insertTpl(h, b.getAttribute('data-vx'));
+          var mask = document.getElementById('extCustomMask');
+          if (mask) mask.classList.remove('show');
+        };
+      }
+    });
+    ctx.ui.addCommand({
+      id: 'vector-draw', key: 'v', ctrl: true, alt: true,
+      onClick: function (h) { insertTpl(h, 'drawBlank'); }
+    });
+  },
+
+  dispose: function () {
+    var s = document.getElementById(STYLE_ID);
+    if (s && s.parentNode) s.parentNode.removeChild(s);
+    var m = document.getElementById('extCustomMask');
+    if (m) m.classList.remove('show');
+  }
+});

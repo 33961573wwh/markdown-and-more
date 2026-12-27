@@ -1,0 +1,255 @@
+/* =========================================================
+ * 洛谷标签扩展  (ext-luogu-tag.mext)
+ * ---------------------------------------------------------
+ * 在正文里插入洛谷风格的圆角标签（胶囊），覆盖洛谷全系 tag：
+ *
+ *   通用语法   ::tag[文字]{样式}
+ *   难度快捷   ::diff[文字]{色名}   或  ::diff{色名}（自动用标准难度名）
+ *   自定义色   ::tag[文字]{#RRGGBB}
+ *
+ * 【样式名】
+ *   难度 9 档（洛谷 2026 新版体系，含新增的青色）：
+ *     red 入门        #fe4c61    orange 普及−     #f39c11
+ *     yellow 普及      #ffc116    green 普及+/提高− #52c41a
+ *     cyan 提高(青)★   #13c2c2    blue 提高+/省选− #3498db
+ *     purple 省选/NOI− #9d3dcf    black NOI/NOI+/CTS #0e1d69
+ *     gray 暂无评定     #bfbfbf
+ *   类别：
+ *     algo    题目标签（算法，洛谷题目算法蓝 #2949b4）
+ *     source  题目来源（青 #13c2c2）
+ *     contest 比赛 tag（洛谷官方比赛红 #e74c3c）
+ *     manage  管理 tag（自定，灰 #8c8c8c）
+ *   （也可直接写 #RRGGBB 自定义任意颜色）
+ *
+ * 例：
+ *   ::tag[入门]{red}
+ *   ::tag[提高]{cyan}
+ *   ::diff[提高]{cyan}
+ *   ::diff{cyan}            → 显示「提高」
+ *   ::tag[动态规划]{algo}
+ *   ::tag[CSP-J 2024]{contest}
+ *   ::tag[置顶]{#ff6699}
+ *
+ * 导入后工具栏出现 🏷️ 按钮，可一键插入全部预设标签并自定义管理 tag。
+ * 标签是行内元素，自动跳过代码块（<pre>/<code>）不做替换。
+ * ========================================================= */
+api.register({
+  name: '洛谷标签',
+  version: '1.0.0',
+  author: '墨笺',
+  description: '洛谷全系标签：难度红橙黄绿青蓝紫黑(含新增青色)+灰、比赛 tag、题目标签、自定义管理 tag',
+  icon: '🏷️',
+
+  init: function (ctx) {
+
+    /* ---------------- 样式 ---------------- */
+    var STYLE_ID = 'lgt-ext-style';
+    var CSS = [
+      /* 胶囊标签：浅色底(主色 13% 透明混合) + 主色字 + 细描边，明暗主题自适应 */
+      '.lgt-tag{display:inline-block;padding:.06em .62em;margin:0 .18em;border-radius:5px;',
+      '  font-size:.88em;line-height:1.6;font-weight:600;white-space:nowrap;vertical-align:baseline;',
+      '  color:var(--tc,#666);background:color-mix(in srgb,var(--tc,#666) 13%,transparent);',
+      '  border:1px solid color-mix(in srgb,var(--tc,#666) 30%,transparent)}',
+      'html[data-theme="dark"] .lgt-tag{color:color-mix(in srgb,var(--tc,#aaa) 70%,white);',
+      '  background:color-mix(in srgb,var(--tc,#aaa) 20%,transparent)}',
+      /* 黑色档(#0e1d69)本身极暗，深色主题下单独大幅提亮字色，保证可读 */
+      'html[data-theme="dark"] .lgt-tag.lgt-dark{color:color-mix(in srgb,var(--tc) 38%,white)}',
+      /* 插入面板 */
+      '.lgt-picker{display:flex;flex-direction:column;gap:.85em;max-width:560px}',
+      '.lgt-picker .lgt-sec{font-size:12px;color:var(--muted);letter-spacing:.05em;border-bottom:1px solid var(--line);padding-bottom:.35em}',
+      '.lgt-picker .lgt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:.4rem}',
+      '.lgt-picker .lgt-grid button{justify-content:flex-start;text-align:left}',
+      '.lgt-picker .lgt-grid .dot{width:10px;height:10px;border-radius:3px;flex:0 0 auto;margin-right:.15em}',
+      '.lgt-custom{display:flex;flex-direction:column;gap:.55em}',
+      '.lgt-custom .lgt-row{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}',
+      '.lgt-custom .lgt-row input{flex:1 1 160px;min-width:120px;padding:.4em .6em;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:13px}',
+      '.lgt-custom .lgt-swatches{display:flex;gap:.35rem;flex-wrap:wrap}',
+      '.lgt-custom .lgt-sw{width:20px;height:20px;border-radius:5px;border:2px solid transparent;cursor:pointer;padding:0;line-height:0}',
+      '.lgt-custom .lgt-sw.on{border-color:var(--text);box-shadow:0 0 0 2px var(--panel-2) inset}',
+      '.lgt-picker .lgt-note{font-size:12px;color:var(--muted);line-height:1.7}',
+      '.lgt-picker .lgt-note code{font-size:11px}'
+    ].join('\n');
+
+    function ensureStyle() {
+      if (document.getElementById(STYLE_ID)) return;
+      var s = document.createElement('style');
+      s.id = STYLE_ID;
+      s.textContent = CSS;
+      document.head.appendChild(s);
+    }
+    ensureStyle();
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    /* ---------------- 洛谷官方配色表 ----------------
+     * 难度色取洛谷 :root 计算值（2026-08 实测），其中 cyan-3(#13c2c2)
+     * 是 2026 新版难度体系新增的「提高(青)」档，lapis-4(#0e1d69) 为最高档。 */
+    var STYLES = {
+      // 难度 9 档
+      red:    { c: '#fe4c61', label: '入门' },
+      orange: { c: '#f39c11', label: '普及−' },
+      yellow: { c: '#ffc116', label: '普及' },
+      green:  { c: '#52c41a', label: '普及+/提高−' },
+      cyan:   { c: '#13c2c2', label: '提高' },          // ★ 新版新增青色档
+      blue:   { c: '#3498db', label: '提高+/省选−' },
+      purple: { c: '#9d3dcf', label: '省选/NOI−' },
+      black:  { c: '#0e1d69', label: 'NOI/NOI+/CTS' },
+      gray:   { c: '#bfbfbf', label: '暂无评定' },
+      // 类别
+      algo:    { c: '#2949b4', label: '' },  // 题目标签（算法）
+      source:  { c: '#13c2c2', label: '' },  // 题目来源
+      contest: { c: '#e74c3c', label: '' },  // 比赛 tag
+      manage:  { c: '#8c8c8c', label: '' }   // 管理 tag（自定）
+    };
+
+    function colorOf(style) {
+      var k = String(style == null ? '' : style).trim().toLowerCase();
+      if (/^#[0-9a-f]{3,8}$/.test(k)) return k;       // 自定义 #hex
+      return STYLES[k] ? STYLES[k].c : STYLES.manage.c;
+    }
+
+    function tagHtml(text, style) {
+      var k = String(style == null ? '' : style).trim().toLowerCase();
+      var label = text == null ? '' : String(text);
+      if (!label && STYLES[k]) label = STYLES[k].label;   // ::diff{cyan} 自动用标准难度名
+      var darkCls = k === 'black' ? ' lgt-dark' : '';
+      return '<span class="lgt-tag' + darkCls + '" style="--tc:' + colorOf(k) + '">' + esc(label) + '</span>';
+    }
+
+    /* ---------------- 行内替换（跳过代码块） ---------------- */
+    // 先整体吞掉 <pre>…</pre> / <code>…</code> 原样返回，其余做标签替换
+    var RE_TAG = /(<pre\b[\s\S]*?<\/pre>|<code\b[\s\S]*?<\/code>)|::(tag|diff)\[([^\]]*)\]\{([^}]*)\}|::diff\{([^}]*)\}/g;
+
+    ctx.md.postTransform(function (html) {
+      return String(html).replace(RE_TAG, function (m, code, kind, text, style, diffOnly) {
+        if (code) return code;
+        if (kind === 'diff') return tagHtml(text || '', style);
+        if (diffOnly != null) return tagHtml('', diffOnly);
+        return tagHtml(text, style);
+      });
+    });
+
+    /* ---------------- 模板与插入面板 ---------------- */
+    var GROUPS = [
+      {
+        title: '难度（2026 新版 9 档 · 含青色「提高」）',
+        items: [
+          ['入门', 'red'], ['普及−', 'orange'], ['普及', 'yellow'],
+          ['普及+/提高−', 'green'], ['提高', 'cyan'], ['提高+/省选−', 'blue'],
+          ['省选/NOI−', 'purple'], ['NOI/NOI+/CTS', 'black'], ['暂无评定', 'gray']
+        ]
+      },
+      {
+        title: '比赛 / 来源 tag',
+        items: [
+          ['CSP-J', 'contest'], ['CSP-S', 'contest'], ['NOIP', 'contest'],
+          ['NOI', 'contest'], ['省选', 'contest'], ['APIO', 'contest'],
+          ['CTSC', 'contest'], ['WC', 'contest'], ['IOI', 'contest'],
+          ['USACO', 'contest'], ['GESP', 'contest'], ['来源', 'source']
+        ]
+      },
+      {
+        title: '题目标签（算法）',
+        items: [
+          ['动态规划', 'algo'], ['数学', 'algo'], ['数论', 'algo'],
+          ['模拟', 'algo'], ['贪心', 'algo'], ['搜索', 'algo'],
+          ['字符串', 'algo'], ['数据结构', 'algo'], ['图论', 'algo'],
+          ['最短路', 'algo'], ['最小生成树', 'algo'], ['线段树', 'algo'],
+          ['并查集', 'algo'], ['树状数组', 'algo'], ['二分', 'algo'],
+          ['分治', 'algo'], ['组合数学', 'algo'], ['概率论', 'algo'],
+          ['几何', 'algo'], ['博弈论', 'algo'], ['背包', 'algo'], ['状态压缩', 'algo']
+        ]
+      },
+      {
+        title: '管理 tag（自定）',
+        items: [
+          ['置顶', 'manage'], ['精选', 'manage'], ['题解', 'manage'],
+          ['未完成', 'manage'], ['施工中', 'manage'], ['原创', 'manage']
+        ]
+      }
+    ];
+
+    var SWATCHES = [
+      ['red', '#fe4c61'], ['orange', '#f39c11'], ['yellow', '#ffc116'],
+      ['green', '#52c41a'], ['cyan', '#13c2c2'], ['blue', '#3498db'],
+      ['purple', '#9d3dcf'], ['black', '#0e1d69'], ['gray', '#bfbfbf'],
+      ['algo', '#2949b4'], ['contest', '#e74c3c'], ['manage', '#8c8c8c']
+    ];
+
+    function pickerHtml() {
+      var groups = GROUPS.map(function (g) {
+        var btns = g.items.map(function (it) {
+          var c = STYLES[it[1]] ? STYLES[it[1]].c : '#8c8c8c';
+          return '<button class="btn ghost small" data-tag="' + esc(it[0]) + '" data-style="' + esc(it[1]) + '">' +
+            '<span class="dot" style="background:' + c + '"></span>' + esc(it[0]) + '</button>';
+        }).join('');
+        return '<div class="lgt-sec">' + esc(g.title) + '</div><div class="lgt-grid">' + btns + '</div>';
+      }).join('');
+
+      var sw = SWATCHES.map(function (s, idx) {
+        return '<button class="lgt-sw' + (idx === 11 ? ' on' : '') + '" type="button" ' +
+          'data-color="' + esc(s[0]) + '" title="' + esc(s[0]) + '" style="background:' + s[1] + '"></button>';
+      }).join('');
+
+      return '<div class="lgt-picker">' + groups +
+        '<div class="lgt-sec">自定义管理 tag</div>' +
+        '<div class="lgt-custom">' +
+        '<div class="lgt-row"><input class="lgt-input" type="text" placeholder="输入标签文字，如：置顶 / 待补 / 坑" maxlength="40"></div>' +
+        '<div class="lgt-row"><span style="font-size:12px;color:var(--muted)">颜色</span>' +
+        '<div class="lgt-swatches">' + sw + '</div></div>' +
+        '<div class="lgt-row"><button class="btn small" data-act="custom">插入自定义标签</button></div>' +
+        '</div>' +
+        '<div class="lgt-note">语法：<code>::tag[文字]{样式}</code>；难度也可用 <code>::diff{cyan}</code> 自动显示标准难度名。' +
+        '样式可为难度色名、<code>algo/source/contest/manage</code> 或 <code>#RRGGBB</code> 自定义色。' +
+        '标签在代码块内不会生效。</div>' +
+        '</div>';
+    }
+
+    ctx.ui.addButton({
+      id: 'luogu-tag',
+      icon: '🏷️',
+      title: '洛谷标签',
+      onClick: function (h) {
+        var body = ctx.app.panel(pickerHtml(), '洛谷标签');
+        var chosen = 'manage';
+        body.onclick = function (e) {
+          if (!e.target || !e.target.closest) return;
+          var sw = e.target.closest('[data-color]');
+          if (sw) {
+            chosen = sw.getAttribute('data-color');
+            Array.prototype.forEach.call(body.querySelectorAll('.lgt-sw'), function (b) {
+              b.classList.toggle('on', b === sw);
+            });
+            return;
+          }
+          var b = e.target.closest('[data-tag]');
+          if (b) {
+            var text = b.getAttribute('data-tag');
+            var style = b.getAttribute('data-style');
+            h.insertText('::tag[' + text + ']{' + style + '}');
+            ctx.app.toast('已插入标签「' + text + '」');
+            return;
+          }
+          var act = e.target.closest('[data-act="custom"]');
+          if (act) {
+            var input = body.querySelector('.lgt-input');
+            var val = input && input.value ? input.value.trim() : '';
+            if (!val) { ctx.app.toast('请先输入标签文字'); return; }
+            h.insertText('::tag[' + val + ']{' + chosen + '}');
+            ctx.app.toast('已插入自定义标签「' + val + '」');
+          }
+        };
+      }
+    });
+  },
+
+  /* 扩展被停用/移除时清理注入的样式 */
+  dispose: function () {
+    var s = document.getElementById('lgt-ext-style');
+    if (s && s.parentNode) s.parentNode.removeChild(s);
+  }
+});

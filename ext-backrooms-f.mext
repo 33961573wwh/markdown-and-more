@@ -1,0 +1,361 @@
+/* =========================================================
+ * F版后室属性面板扩展  (ext-backrooms-f.mext)
+ * ---------------------------------------------------------
+ * 还原 Fandom 后室中文分部（backrooms.fandom.com/zh）风格的
+ * 「生存难度」属性面板，与 Wikidot 版（ext-backrooms.mext）区分：
+ *   · 罗马数字 Class 0 / I / II / III / IV / V
+ *   · 项目符号用中文书名号「》」
+ *   · 右侧六边形等级徽章（C1.png…C5.png 的矢量还原，Class 0 无图标）
+ *   · 配色改为 Fandom 绿→黄绿→黄→橙→红（oklch 实测转 hex）
+ *   · 文案用「已勘探完全 / 未勘探完全」，条目名「实体数量极少/较少/中等」
+ *
+ * 语法（块级，独占一行）：
+ *   ::fdiff{2}                              标准 Class II
+ *   ::fdiff{2}[不安全|已勘探完全|实体侵占]     自定义三项
+ *   ::fdiff{2}[不安全|不稳定|实体侵占]{说明1|说明2|说明3}  每项带说明
+ *   别名：::fclass{2} 等同 ::fdiff{2}
+ *
+ * 特殊难度：
+ *   ::fdiff{habitable}  宜居      ::fdiff{deadzone}   死区
+ *   ::fdiff{undetermined} 未定    ::fdiff{variable}   多变
+ *   ::fdiff{datamissing} 数据缺失
+ *
+ * 环境危害等级（0e–5e，暖色系；危害来自环境而非实体）：
+ *   ::fdiff{0e} … ::fdiff{5e}
+ * 精神危害等级（Ψ / 1Ψ–5Ψ，紫色系）：
+ *   ::fdiff{psi}  经典 Ψ   ::fdiff{1psi} … ::fdiff{5psi}
+ *   别名：::fdiff{psi1} 等同 {1psi}
+ *
+ * 工具栏新增 🚪 按钮（F版），一键插入 6 标准 + 5 特殊 + 12 危害等级。
+ * 标准/特殊档三元色取自 Fandom Module:Level Class/data；危害档用暖/紫色系。
+ * ========================================================= */
+api.register({
+  name: 'F版后室属性面板',
+  version: '1.1.0',
+  author: '墨笺',
+  description: 'Fandom 后室风格面板：罗马数字 Class I–V + 六边形徽章 + 环境危害 0e–5e + 精神危害 Ψ/1Ψ–5Ψ',
+  icon: '🚪',
+
+  init: function (ctx) {
+
+    /* ---------------- 样式 ---------------- */
+    var STYLE_ID = 'bf-ext-style';
+    var CSS = [
+      /* F版面板：横向渐变条 + 左侧文字 + 右侧六边形徽章 */
+      '.bf-diff{margin:1.2em 0;border:2px solid var(--bf-bd,#576d01);border-radius:2px;',
+      '  display:flex;align-items:stretch;min-height:78px;overflow:hidden;',
+      '  font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}',
+      '.bf-main{flex:1;min-width:0;background:var(--bf-bg,linear-gradient(to right,#94b020,#c7e252))}',
+      '.bf-head{padding:.42em .9em .3em;color:var(--bf-hc,#fff);line-height:1.25}',
+      '.bf-head .bf-label{font-weight:800;font-size:1.02em;text-shadow:0 1px 2px rgba(0,0,0,.28)}',
+      '.bf-head .bf-class{font-style:italic;font-weight:700;font-size:1.24em;margin-left:.3em;',
+      '  text-shadow:0 1px 2px rgba(0,0,0,.28)}',
+      '.bf-body{padding:.12em .9em .5em;background:transparent}',
+      '.bf-item{font-size:1.02em;line-height:1.5}',
+      '.bf-item>summary{cursor:pointer;list-style:none;padding:.1em 0;color:var(--bf-fc,#3a4a00);',
+      '  font-weight:700;user-select:none;display:flex;align-items:flex-start;gap:.42em}',
+      /* 注意：面板渐变条本身恒为亮色，不随主题变深，故文字始终用深色 --bf-fc，不做深色提亮 */
+      '.bf-item>summary::-webkit-details-marker{display:none}',
+      /* 项目符号：F版用中文书名号 »→》，展开时旋转 90° */
+      '.bf-item>summary::before{content:"\\300B";font-weight:800;font-size:1.08em;line-height:1.25;',
+      '  display:inline-block;transition:transform .15s ease}',
+      '.bf-item[open]>summary::before{transform:rotate(90deg)}',
+      '.bf-item .bf-detail{padding:.05em 0 .4em 1.6em;color:var(--bf-dc,#3a4a00);font-size:.9em;',
+      '  line-height:1.6;opacity:.92}',
+      /* 右侧六边形徽章区 */
+      '.bf-badge{flex:0 0 82px;width:82px;display:flex;align-items:center;justify-content:center;',
+      '  background:var(--bf-badgebg,rgba(0,0,0,.12));border-left:1px solid rgba(0,0,0,.12)}',
+      '.bf-badge svg{width:52px;height:58px;display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}',
+      'html[data-theme="dark"] .bf-badge{background:rgba(0,0,0,.22);border-left-color:rgba(255,255,255,.12)}',
+      /* 插入面板 */
+      '.bf-picker{display:flex;flex-direction:column;gap:.85em;max-width:540px}',
+      '.bf-picker .bf-sec{font-size:12px;color:var(--muted);letter-spacing:.05em;border-bottom:1px solid var(--line);padding-bottom:.35em}',
+      '.bf-picker .bf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.4rem}',
+      '.bf-picker .bf-grid button{justify-content:flex-start;text-align:left}',
+      '.bf-picker .bf-grid .sw{width:12px;height:12px;border-radius:3px;flex:0 0 auto;margin-right:.2em;border:1px solid rgba(0,0,0,.18)}',
+      '.bf-picker .bf-note{font-size:12px;color:var(--muted);line-height:1.7}',
+      '.bf-picker .bf-note code{font-size:11px}'
+    ].join('\n');
+
+    function ensureStyle() {
+      if (document.getElementById(STYLE_ID)) return;
+      var s = document.createElement('style');
+      s.id = STYLE_ID;
+      s.textContent = CSS;
+      document.head.appendChild(s);
+    }
+    ensureStyle();
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    /* ---------------- 生存难度预设（Fandom 配色 + 文案） ----------------
+     * bg/bd/hc/fc 取自 Module:Level Class/data（oklch 已转 hex）。
+     * roman 用于右侧六边形徽章文字；Class 0 无图标（image 字段缺省）。 */
+    var CLASSES = {
+      '0': { cls: 'Class 0', roman: '', bg: 'linear-gradient(to right,#ffffff 0%,#DCDCDC 20%)',
+             bd: '#DCDCDC', hc: '#202020', fc: '#696969', dc: '#696969', badge: '#b9b9b9',
+             items: ['安全', '已勘探完全', '无实体'],
+             desc: ['完全安全的楼层，没有任何实体或险恶环境。', '空间结构已被充分勘探。', '不存在任何实体。'] },
+      '1': { cls: 'Class I', roman: 'I', bg: 'linear-gradient(to right,#7fff00 0%,#008000 40%)',
+             bd: '#008000', hc: '#ffffff', fc: '#2f6b00', dc: '#2f6b00', badge: '#008000',
+             items: ['安全', '已勘探完全', '实体数量极少'],
+             desc: ['几乎安全，可能有极少的威胁。', '空间结构已被充分勘探。', '实体数量极少。'] },
+      '2': { cls: 'Class II', roman: 'II', bg: 'linear-gradient(to right,#94b020 0%,#c7e252 90%)',
+             bd: '#576d01', hc: '#ffffff', fc: '#3d4d00', dc: '#3d4d00', badge: '#576d01',
+             items: ['不安全', '已勘探完全', '实体较少'],
+             desc: ['楼层开始对流浪者不安全，威胁来自实体或危险环境。', '空间结构已被充分勘探。', '实体数量较少。'] },
+      '3': { cls: 'Class III', roman: 'III', bg: 'linear-gradient(to right,#ac9920 0%,#dfcc52 90%)',
+             bd: '#695b00', hc: '#ffffff', fc: '#5a4e00', dc: '#5a4e00', badge: '#695b00',
+             items: ['不安全', '未勘探完全', '实体数量中等'],
+             desc: ['相当危险，应做好面对实体及险恶环境的准备。', '空间结构尚未完全探明。', '实体数量中等。'] },
+      '4': { cls: 'Class IV', roman: 'IV', bg: 'linear-gradient(to right,#c3772a 0%,#f6aa5d 90%)',
+             bd: '#7a4108', hc: '#ffffff', fc: '#6b3a06', dc: '#6b3a06', badge: '#7a4108',
+             items: ['不安全', '未勘探完全', '较多实体'],
+             desc: ['生存极具挑战，应不惜一切代价避开。', '空间结构未探明且不稳定。', '存在较多实体与威胁。'] },
+      '5': { cls: 'Class V', roman: 'V', bg: 'linear-gradient(to right,#560602 0%,#AC0A02 90%)',
+             bd: '#e60000', hc: '#ffffff', fc: '#ffcf9e', dc: '#ffcf9e', badge: '#AC0A02',
+             items: ['不安全', '未勘探完全', '实体侵占'],
+             desc: ['应不计一切代价避开，进入者几乎无法生还。', '空间与结构已完全失控。', '层级已被实体彻底侵占。'] }
+    };
+
+    var SPECIAL = {
+      'habitable':    { cls: 'Class 宜居', roman: 'H', bg: 'linear-gradient(to right,#3cb371 0%,#2e8b57 90%)',
+                        bd: '#1e6b3a', hc: '#ffffff', fc: '#1e6b3a', dc: '#1e6b3a', badge: '#2e8b57',
+                        items: ['安全', '可持续社区', '无有害实体'],
+                        desc: ['适宜长期居住，可建立稳定定居点。', '物资充足，环境稳定。', '不存在有害实体。'] },
+      'deadzone':     { cls: 'Class 死区', roman: 'D', bg: 'linear-gradient(to right,#4a0d0d 0%,#8b0000 90%)',
+                        bd: '#b22222', hc: '#ffffff', fc: '#a82000', dc: '#a82000', badge: '#8b0000',
+                        items: ['不安全', '未勘探完全', '存在致命实体'],
+                        desc: ['极端危险区域，致命级威胁。', '几乎无法勘探。', '存在致命实体。'] },
+      'undetermined': { cls: 'Class 未定', roman: '?', bg: 'linear-gradient(to right,#708090 0%,#2f4f4f 90%)',
+                        bd: '#2f4f4f', hc: '#ffffff', fc: '#2f4f4f', dc: '#2f4f4f', badge: '#2f4f4f',
+                        items: ['数据不足', '无法判定', '缺少信息'],
+                        desc: ['该层级信息不足，无法判定难度。', '急需流浪者补充资料。', '缺少关键信息。'] },
+      'variable':     { cls: 'Class 多变', roman: 'V', bg: 'linear-gradient(to right,#4169e1 0%,#8a2be2 90%)',
+                        bd: '#2b2b8a', hc: '#ffffff', fc: '#3b2b8a', dc: '#3b2b8a', badge: '#5b3bb0',
+                        items: ['难度多变', '楼层情况复杂', '实体分布不均'],
+                        desc: ['生存难度随区域变化。', '楼层情况复杂多变。', '实体分布不均匀。'] },
+      'datamissing':  { cls: 'Class 数据缺失', roman: '?', bg: 'linear-gradient(to right,#9aa5b1 0%,#5b6572 90%)',
+                        bd: '#5b6572', hc: '#ffffff', fc: '#45505e', dc: '#45505e', badge: '#5b6572',
+                        items: ['数据缺失', '无法分级', '缺少信息'],
+                        desc: ['该层级数据缺失。', '暂时无法进行分级。', '缺少关键信息。'] }
+    };
+
+    /* ---------------- 环境危害 0e–5e（暖色系，危害来自环境） ---------------- */
+    var ENV = {
+      '0e': { cls: 'Class 0e', pre: '环境危害', roman: '0e', bg: 'linear-gradient(to right,#fff8b0 0%,#d4b106 40%)',
+              bd: '#b89a00', hc: '#3a3200', fc: '#6b5a00', dc: '#6b5a00', badge: '#c9a800',
+              items: ['安全', '已勘探完全', '极轻环境危害'],
+              desc: ['完全安全，仅有极轻微的环境危害。', '空间结构已被充分勘探。', '环境危害极轻微。'] },
+      '1e': { cls: 'Class 1e', pre: '环境危害', roman: '1e', bg: 'linear-gradient(to right,#ffe082 0%,#ffb300 40%)',
+              bd: '#d19000', hc: '#3a2a00', fc: '#7a5000', dc: '#7a5000', badge: '#e6a200',
+              items: ['安全', '已勘探完全', '少量环境危害'],
+              desc: ['几乎安全，存在少量环境危害。', '空间结构稳定。', '环境危害较少。'] },
+      '2e': { cls: 'Class 2e', pre: '环境危害', roman: '2e', bg: 'linear-gradient(to right,#ffcc80 0%,#f57c00 40%)',
+              bd: '#c26a00', hc: '#3a2400', fc: '#8a4a00', dc: '#8a4a00', badge: '#e07100',
+              items: ['不安全', '已勘探完全', '环境危害'],
+              desc: ['环境本身开始对流浪者造成威胁。', '空间结构已被勘探。', '存在明显的环境危害。'] },
+      '3e': { cls: 'Class 3e', pre: '环境危害', roman: '3e', bg: 'linear-gradient(to right,#ffab91 0%,#e64a19 40%)',
+              bd: '#b23c12', hc: '#3a1800', fc: '#8a3410', dc: '#8a3410', badge: '#cf4215',
+              items: ['不安全', '未勘探完全', '中等环境危害'],
+              desc: ['环境危害相当危险，可能出现认知危害。', '空间结构尚未探明。', '存在中等环境危害。'] },
+      '4e': { cls: 'Class 4e', pre: '环境危害', roman: '4e', bg: 'linear-gradient(to right,#e57373 0%,#b71c1c 40%)',
+              bd: '#8e1414', hc: '#ffffff', fc: '#6e1010', dc: '#6e1010', badge: '#a81818',
+              items: ['不安全', '未勘探完全', '大量环境危害'],
+              desc: ['环境危害极度危险，应尽快远离。', '空间结构极不稳定。', '存在大量环境危害。'] },
+      '5e': { cls: 'Class 5e', pre: '环境危害', roman: '5e', bg: 'linear-gradient(to right,#8e1414 0%,#4a0808 90%)',
+              bd: '#6e1010', hc: '#ffffff', fc: '#ffcf9e', dc: '#ffcf9e', badge: '#7a1010',
+              items: ['不安全', '未勘探完全', '极多环境危害'],
+              desc: ['致命的环境危害，进入者几乎无法生还。', '空间与环境已完全失控。', '环境危害极端密集。'] }
+    };
+
+    /* ---------------- 精神危害 Ψ / 1Ψ–5Ψ（紫色系） ---------------- */
+    var MIND = {
+      'psi':  { cls: 'Class Ψ', pre: '精神危害', roman: 'Ψ', bg: 'linear-gradient(to right,#b39ddb 0%,#5e35b1 40%)',
+                bd: '#4527a0', hc: '#ffffff', fc: '#2a1059', dc: '#2a1059', badge: '#512da8',
+                items: ['不安全', '未勘探完全', '精神危害'],
+                desc: ['存在精神危害，可能引发幻觉或认知扭曲。', '环境认知不可靠。', '受到精神层面影响。'] },
+      '1psi': { cls: 'Class 1Ψ', pre: '精神危害', roman: '1Ψ', bg: 'linear-gradient(to right,#d1c4e9 0%,#7e57c2 40%)',
+                bd: '#5e35b1', hc: '#3a2a5a', fc: '#2a1059', dc: '#2a1059', badge: '#7048b0',
+                items: ['安全', '已勘探完全', '极轻微精神影响'],
+                desc: ['仅有极轻微的精神影响，几乎无感。', '空间结构稳定。', '精神影响极轻微。'] },
+      '2psi': { cls: 'Class 2Ψ', pre: '精神危害', roman: '2Ψ', bg: 'linear-gradient(to right,#b39ddb 0%,#673ab7 40%)',
+                bd: '#512da8', hc: '#ffffff', fc: '#2a1059', dc: '#2a1059', badge: '#5e35b1',
+                items: ['安全', '已勘探完全', '少量精神影响'],
+                desc: ['存在少量精神影响，如轻微情绪波动。', '空间结构稳定。', '精神影响较轻微。'] },
+      '3psi': { cls: 'Class 3Ψ', pre: '精神危害', roman: '3Ψ', bg: 'linear-gradient(to right,#9575cd 0%,#512da8 40%)',
+                bd: '#4527a0', hc: '#ffffff', fc: '#2a1059', dc: '#2a1059', badge: '#4a2a9a',
+                items: ['不安全', '未勘探完全', '中等精神影响'],
+                desc: ['存在中等精神危害，可能出现持续幻觉。', '空间认知不稳定。', '精神影响明显。'] },
+      '4psi': { cls: 'Class 4Ψ', pre: '精神危害', roman: '4Ψ', bg: 'linear-gradient(to right,#7e57c2 0%,#3949ab 40%)',
+                bd: '#283593', hc: '#ffffff', fc: '#e8dcff', dc: '#e8dcff', badge: '#3949ab',
+                items: ['不安全', '未勘探完全', '较高精神影响'],
+                desc: ['精神危害较高，可能导致精神操控。', '现实感知被扭曲。', '精神影响较强。'] },
+      '5psi': { cls: 'Class 5Ψ', pre: '精神危害', roman: '5Ψ', bg: 'linear-gradient(to right,#512da8 0%,#1a0033 90%)',
+                bd: '#311b92', hc: '#ffffff', fc: '#ffcfd8', dc: '#ffcfd8', badge: '#3d1a80',
+                items: ['不安全', '未勘探完全', '完全精神崩溃'],
+                desc: ['极端精神危害，进入者意识将彻底崩溃。', '现实与自我认知完全瓦解。', '精神被完全侵蚀。'] }
+    };
+
+    function resolve(key) {
+      var k = String(key == null ? '' : key).trim().toLowerCase();
+      if (CLASSES[k]) return CLASSES[k];
+      if (SPECIAL[k]) return SPECIAL[k];
+      if (ENV[k]) return ENV[k];
+      if (MIND[k]) return MIND[k];
+      // 别名 psi1…psi5 → 1psi…5psi
+      var am = k.match(/^psi([1-5])$/);
+      if (am) return MIND[am[1] + 'psi'];
+      return null;
+    }
+
+    /* 右侧六边形徽章：C1.png…C5.png 的矢量还原（正六边形 + 等级字样） */
+    function hexagon(roman, fill) {
+      if (!roman) return '';
+      return '<svg viewBox="0 0 100 112" aria-hidden="true">' +
+        '<polygon points="50,3 93,28 93,84 50,109 7,84 7,28" ' +
+        'fill="' + fill + '" stroke="rgba(0,0,0,.35)" stroke-width="4"/>' +
+        '<polygon points="50,12 85,33 85,79 50,100 15,79 15,33" ' +
+        'fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2"/>' +
+        '<text x="50" y="70" text-anchor="middle" fill="#ffffff" ' +
+        'font-family="Georgia,serif" font-size="' + (roman.length >= 3 ? 30 : 38) + '" ' +
+        'font-weight="700">' + esc(roman) + '</text></svg>';
+    }
+
+    function renderPanel(cfg, items, detail) {
+      var rows = '';
+      for (var i = 0; i < 3; i++) {
+        var label = (items && items[i]) || cfg.items[i];
+        var d = (detail && detail[i]) || cfg.desc[i] || '';
+        rows += '<details class="bf-item" open><summary>' + esc(label) + '</summary>' +
+          (d ? '<div class="bf-detail">' + esc(d) + '</div>' : '') + '</details>';
+      }
+      return '<div class="bf-diff" style="' +
+        '--bf-bg:' + cfg.bg + ';--bf-bd:' + cfg.bd + ';--bf-hc:' + cfg.hc + ';' +
+        '--bf-fc:' + cfg.fc + ';--bf-dc:' + cfg.dc + ';--bf-badgebg:' + cfg.badge + '22">' +
+        '<div class="bf-main">' +
+          '<div class="bf-head"><span class="bf-label">' + esc(cfg.pre || '生存难度') + '：</span>' +
+          '<span class="bf-class">' + esc(cfg.cls) + '</span></div>' +
+          '<div class="bf-body">' + rows + '</div>' +
+        '</div>' +
+        '<div class="bf-badge">' + hexagon(cfg.roman, cfg.badge) + '</div>' +
+        '</div>';
+    }
+
+    /* ---------------- 块级规则：::fdiff / ::fclass ---------------- */
+    var RE_DIFF = /^\s{0,3}::(?:fdiff|fclass)\s*\{([^}]*)\}\s*(?:\[([^\]]*)\])?\s*(?:\{([^}]*)\})?\s*$/;
+
+    ctx.md.addBlockRule({
+      test: function (lines, i) {
+        var m = lines[i].match(RE_DIFF);
+        if (!m) return 0;
+        if (!resolve(m[1])) return 0;
+        // 代码块内不生效
+        var opens = 0;
+        for (var k = 0; k < i; k++) {
+          var fence = lines[k].match(/^\s{0,3}(`{3,}|~{3,})/);
+          if (fence) opens++;
+        }
+        return opens % 2 === 0 ? 1 : 0;
+      },
+      render: function (lines, i) {
+        var m = lines[i].match(RE_DIFF);
+        var cfg = resolve(m[1]);
+        var items = m[2] ? m[2].split('|').map(function (s) { return s.trim(); }) : null;
+        var detail = m[3] ? m[3].split('|').map(function (s) { return s.trim(); }) : null;
+        return renderPanel(cfg, items, detail);
+      }
+    });
+
+    /* ---------------- 插入面板 ---------------- */
+    var GROUPS = [
+      {
+        title: '标准生存难度 Class 0 – V（Fandom）',
+        items: [
+          { key: '0', label: 'Class 0 · 安全', color: '#DCDCDC' },
+          { key: '1', label: 'Class I · 安全', color: '#7fff00' },
+          { key: '2', label: 'Class II · 不安全', color: '#94b020' },
+          { key: '3', label: 'Class III · 不安全', color: '#ac9920' },
+          { key: '4', label: 'Class IV · 不安全', color: '#c3772a' },
+          { key: '5', label: 'Class V · 不安全', color: '#AC0A02' }
+        ]
+      },
+      {
+        title: '特殊生存难度',
+        items: [
+          { key: 'habitable', label: '宜居', color: '#3cb371' },
+          { key: 'deadzone', label: '死区', color: '#8b0000' },
+          { key: 'undetermined', label: '未定', color: '#708090' },
+          { key: 'variable', label: '多变', color: '#8a2be2' },
+          { key: 'datamissing', label: '数据缺失', color: '#5b6572' }
+        ]
+      },
+      {
+        title: '环境危害 0e–5e（Fandom 暖色系）',
+        items: [
+          { key: '0e', label: '0e · 极轻', color: '#d4b106' },
+          { key: '1e', label: '1e · 少量', color: '#ffb300' },
+          { key: '2e', label: '2e · 中等', color: '#f57c00' },
+          { key: '3e', label: '3e · 明显', color: '#e64a19' },
+          { key: '4e', label: '4e · 大量', color: '#b71c1c' },
+          { key: '5e', label: '5e · 极多', color: '#4a0808' }
+        ]
+      },
+      {
+        title: '精神危害 Ψ / 1Ψ–5Ψ（Fandom 紫色系）',
+        items: [
+          { key: 'psi', label: 'Ψ · 精神危害', color: '#5e35b1' },
+          { key: '1psi', label: '1Ψ · 极轻微', color: '#7e57c2' },
+          { key: '2psi', label: '2Ψ · 少量', color: '#673ab7' },
+          { key: '3psi', label: '3Ψ · 中等', color: '#512da8' },
+          { key: '4psi', label: '4Ψ · 较高', color: '#3949ab' },
+          { key: '5psi', label: '5Ψ · 崩溃', color: '#1a0033' }
+        ]
+      }
+    ];
+
+    function pickerHtml() {
+      var groups = GROUPS.map(function (g) {
+        var btns = g.items.map(function (it) {
+          return '<button class="btn ghost small" data-key="' + esc(it.key) + '">' +
+            '<span class="sw" style="background:' + it.color + '"></span>' + esc(it.label) + '</button>';
+        }).join('');
+        return '<div class="bf-sec">' + esc(g.title) + '</div><div class="bf-grid">' + btns + '</div>';
+      }).join('');
+      return '<div class="bf-picker">' + groups +
+        '<div class="bf-note">插入 Fandom（F版）风格面板：罗马数字 + 右侧六边形徽章 + 绿→黄→橙→红渐变。' +
+        '自定义写法：<code>::fdiff{2}[不安全|已勘探完全|实体侵占]</code>，' +
+        '若要给每项加说明再接 <code>{说明1|说明2|说明3}</code>。<br>' +
+        '环境危害用 <code>::fdiff{0e}</code>～<code>{5e}</code>，' +
+        '精神危害用 <code>::fdiff{psi}</code> / <code>{1psi}</code>～<code>{5psi}</code>。' +
+        '与 Wikidot 版（<code>::difficulty</code>）语法互不冲突。</div>' +
+        '</div>';
+    }
+
+    ctx.ui.addButton({
+      id: 'backrooms-f',
+      icon: '🚪',
+      title: 'F版后室属性面板',
+      onClick: function (h) {
+        var body = ctx.app.panel(pickerHtml(), 'F版后室属性面板');
+        body.onclick = function (e) {
+          if (!e.target || !e.target.closest) return;
+          var b = e.target.closest('[data-key]');
+          if (!b) return;
+          var key = b.getAttribute('data-key');
+          h.insertText('\n\n::fdiff{' + key + '}\n\n');
+          ctx.app.toast('已插入 F版后室生存难度面板');
+        };
+      }
+    });
+  },
+
+  dispose: function () {
+    var s = document.getElementById('bf-ext-style');
+    if (s && s.parentNode) s.parentNode.removeChild(s);
+  }
+});
